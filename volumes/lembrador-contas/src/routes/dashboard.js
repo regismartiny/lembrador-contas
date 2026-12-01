@@ -43,7 +43,15 @@ router.get('/', asyncHandler(async function (req, res) {
         .filter(user => !user.status || user.status === 'ACTIVE' || billUserIds.has(user._id.toString()))
         .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
 
-    const lastUpdate = activeBills.sort((a,b)=>(b.updated_at?.getTime?.() || 0)-(a.updated_at?.getTime?.() || 0))[0]?.updated_at;
+    let lastUpdate = undefined
+    let maxUpdatedMs = 0
+    for (const bill of activeBills) {
+        const ms = bill.updated_at?.getTime?.() || 0
+        if (ms > maxUpdatedMs) {
+            maxUpdatedMs = ms
+            lastUpdate = bill.updated_at
+        }
+    }
 
     const sessionEmail = req.session.email || ''
     const loggedUser = sessionEmail ? users.find(u => u.email === sessionEmail) : null
@@ -185,7 +193,7 @@ router.get('/user-bill-list', asyncHandler(async function (req, res) {
 
 /* Process bills. */
 router.post('/processBills', requireAdmin, asyncHandler(async function (req, res) {
-    const bills = await db.Bill.find()
+    const bills = await db.Bill.find().lean()
     const result = await billProcessing.processBills(bills, req.query.periods)
     if (result?.skipped) {
         return res.status(409).json({ error: 'Processamento já em andamento.' })

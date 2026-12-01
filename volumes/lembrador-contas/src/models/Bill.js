@@ -26,6 +26,9 @@ billSchema.pre('save', function (next) {
     next()
 })
 
+billSchema.index({ status: 1 })
+billSchema.index({ users: 1 })
+
 const Bill = mongoose.model('billcollection', billSchema, 'billcollection')
 
 export { Bill }

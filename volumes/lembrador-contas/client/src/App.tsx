@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, lazy, Suspense } from 'react';
 import {
   Wallet,
   Users,
@@ -18,15 +18,43 @@ import type {
 import { apiFetch, setCsrfToken, ApiError } from './lib/api';
 import { currentRefPeriod, parseRefPeriod } from './lib/format';
 import { WalletView } from './views/WalletView';
-import { HouseholdView } from './views/HouseholdView';
-import { CatalogAndSourcesView } from './views/CatalogAndSourcesView';
-import { ReportsAndSettingsView } from './views/ReportsAndSettingsView';
-import { LoginView } from './views/LoginView';
-import { BillDetailSheet } from './components/BillDetailSheet';
-import { GuidedPayModal } from './components/GuidedPayModal';
-import { SyncPipelineDrawer } from './components/SyncPipelineDrawer';
+
+const HouseholdView = lazy(() =>
+  import('./views/HouseholdView').then(m => ({ default: m.HouseholdView }))
+);
+const CatalogAndSourcesView = lazy(() =>
+  import('./views/CatalogAndSourcesView').then(m => ({ default: m.CatalogAndSourcesView }))
+);
+const ReportsAndSettingsView = lazy(() =>
+  import('./views/ReportsAndSettingsView').then(m => ({ default: m.ReportsAndSettingsView }))
+);
+const LoginView = lazy(() =>
+  import('./views/LoginView').then(m => ({ default: m.LoginView }))
+);
+const BillDetailSheet = lazy(() =>
+  import('./components/BillDetailSheet').then(m => ({ default: m.BillDetailSheet }))
+);
+const GuidedPayModal = lazy(() =>
+  import('./components/GuidedPayModal').then(m => ({ default: m.GuidedPayModal }))
+);
+const SyncPipelineDrawer = lazy(() =>
+  import('./components/SyncPipelineDrawer').then(m => ({ default: m.SyncPipelineDrawer }))
+);
 
 type MainTab = 'WALLET' | 'HOUSEHOLD' | 'CATALOG' | 'REPORTS';
+
+const NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: 'WALLET', label: 'Carteira', icon: Wallet },
+  { id: 'HOUSEHOLD', label: 'Casa & Rateio', icon: Users },
+  { id: 'CATALOG', label: 'Catálogo & Fontes', icon: Layers },
+  { id: 'REPORTS', label: 'Relatórios', icon: BarChart3 },
+];
+
+const ViewFallback: React.FC = () => (
+  <div className="py-16 flex items-center justify-center text-xs font-semibold text-[var(--wallet-muted)]">
+    Carregando...
+  </div>
+);
 
 function tabFromPathname(pathname: string): MainTab {
   if (pathname.startsWith('/users') || pathname.startsWith('/rateio')) return 'HOUSEHOLD';
@@ -68,8 +96,20 @@ export const App: React.FC = () => {
   const [syncRunning, setSyncRunning] = useState(false);
   const [syncEvents, setSyncEvents] = useState<SyncProgressEvent[]>([]);
 
-  // Toast feedback
+  // Toast feedback & cleanup refs
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncEventSourceRef = useRef<EventSource | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (syncEventSourceRef.current) {
+        syncEventSourceRef.current.close();
+        syncEventSourceRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -81,12 +121,14 @@ export const App: React.FC = () => {
     localStorage.setItem('wallet-theme', theme);
   }, [theme]);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
       setToast(cur => (cur === msg ? null : cur));
+      toastTimerRef.current = null;
     }, 2800);
-  };
+  }, []);
 
   const loadBootstrap = useCallback(async () => {
     try {
@@ -128,15 +170,17 @@ export const App: React.FC = () => {
         const cur = currentRefPeriod();
         const hasCur = periodSource.some(b => b.referencePeriod === cur);
         if (!hasCur) {
-          const sorted = [...periodSource]
-            .filter(b => parseRefPeriod(b.referencePeriod))
-            .sort(
-              (a, b) =>
-                (parseRefPeriod(b.referencePeriod)?.key ?? 0) -
-                (parseRefPeriod(a.referencePeriod)?.key ?? 0)
-            );
-          if (sorted[0]) {
-            setSelectedPeriod(sorted[0].referencePeriod);
+          let bestPeriod: string | null = null;
+          let bestKey = -1;
+          for (const b of periodSource) {
+            const parsed = parseRefPeriod(b.referencePeriod);
+            if (parsed && parsed.key > bestKey) {
+              bestKey = parsed.key;
+              bestPeriod = b.referencePeriod;
+            }
+          }
+          if (bestPeriod) {
+            setSelectedPeriod(bestPeriod);
           }
         }
       }
@@ -155,6 +199,17 @@ export const App: React.FC = () => {
       setLoading(false);
     }
   }, []);
+
+  const refreshData = useCallback(async () => {
+    try {
+      const payload = await apiFetch<BootstrapPayload>('/api/bootstrap');
+      setData(payload);
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 401) {
+        await loadBootstrap();
+      }
+    }
+  }, [loadBootstrap]);
 
   useEffect(() => {
     loadBootstrap();
@@ -230,13 +285,13 @@ export const App: React.FC = () => {
       if (payload.referencePeriod) setSelectedPeriod(payload.referencePeriod);
       showToast('Nova fatura adicionada na carteira!');
     }
-    await loadBootstrap();
+    await refreshData();
   };
 
   const handleDeleteActiveBill = async (id: string) => {
     await apiFetch(`/api/active-bills/${id}`, { method: 'DELETE' });
     showToast('Lançamento removido.');
-    await loadBootstrap();
+    await refreshData();
   };
 
   const handleUploadPdf = async (id: string, file: File) => {
@@ -247,7 +302,7 @@ export const App: React.FC = () => {
       body: fd,
     });
     showToast('Fatura PDF anexada com sucesso!');
-    await loadBootstrap();
+    await refreshData();
   };
 
   const handleTriggerSync = () => {
@@ -257,15 +312,18 @@ export const App: React.FC = () => {
     setSyncEvents([]);
 
     if (typeof EventSource !== 'undefined') {
+      syncEventSourceRef.current?.close();
       const es = new EventSource('/api/sync/stream');
+      syncEventSourceRef.current = es;
       es.onmessage = ev => {
         try {
           const parsed = JSON.parse(ev.data) as SyncProgressEvent;
           setSyncEvents(prev => [...prev, parsed]);
           if (parsed.stage === 'completed' || parsed.stage === 'error') {
             es.close();
+            if (syncEventSourceRef.current === es) syncEventSourceRef.current = null;
             setSyncRunning(false);
-            loadBootstrap();
+            refreshData();
           }
         } catch {
           // ignore malformed chunk
@@ -273,8 +331,9 @@ export const App: React.FC = () => {
       };
       es.onerror = () => {
         es.close();
+        if (syncEventSourceRef.current === es) syncEventSourceRef.current = null;
         setSyncRunning(false);
-        loadBootstrap();
+        refreshData();
       };
     } else {
       apiFetch('/api/sync', { method: 'POST' })
@@ -286,7 +345,7 @@ export const App: React.FC = () => {
         })
         .finally(() => {
           setSyncRunning(false);
-          loadBootstrap();
+          refreshData();
         });
     }
   };
@@ -301,14 +360,14 @@ export const App: React.FC = () => {
       await apiFetch('/api/users', { method: 'POST', body: JSON.stringify(payload) });
     }
     showToast('Morador salvo!');
-    await loadBootstrap();
+    await refreshData();
   };
 
   const handleDeleteUser = async (id: string) => {
     await apiFetch(`/api/users/${id}`, { method: 'DELETE' });
     if (scopeUserId === id) setScopeUserId('ALL');
     showToast('Morador removido.');
-    await loadBootstrap();
+    await refreshData();
   };
 
   const handleLogout = async () => {
@@ -333,14 +392,16 @@ export const App: React.FC = () => {
 
   if (session?.authRequired && !session.authenticated) {
     return (
-      <LoginView
-        onLoggedIn={sess => {
-          setCsrfToken(sess.csrfToken);
-          setSession(sess);
-          setLoading(true);
-          loadBootstrap();
-        }}
-      />
+      <Suspense fallback={<ViewFallback />}>
+        <LoginView
+          onLoggedIn={sess => {
+            setCsrfToken(sess.csrfToken);
+            setSession(sess);
+            setLoading(true);
+            loadBootstrap();
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -356,13 +417,6 @@ export const App: React.FC = () => {
   const selectedBill = selectedBillId
     ? activeBills.find(b => b._id === selectedBillId) || null
     : null;
-
-  const navItems: Array<{ id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'WALLET', label: 'Carteira', icon: Wallet },
-    { id: 'HOUSEHOLD', label: 'Casa & Rateio', icon: Users },
-    { id: 'CATALOG', label: 'Catálogo & Fontes', icon: Layers },
-    { id: 'REPORTS', label: 'Relatórios', icon: BarChart3 },
-  ];
 
   return (
     <div className="min-h-screen pb-24 md:pb-10 bg-[var(--wallet-bg)] text-[var(--wallet-text)]">
@@ -387,7 +441,7 @@ export const App: React.FC = () => {
 
           {/* Desktop Navigation Pills */}
           <nav className="hidden md:flex items-center gap-1 bg-[var(--wallet-surface)] border border-[var(--wallet-border)] p-1 rounded-2xl">
-            {navItems.map(item => {
+            {NAV_ITEMS.map(item => {
               const Icon = item.icon;
               const active = activeTab === item.id;
               return (
@@ -439,12 +493,16 @@ export const App: React.FC = () => {
 
       {/* Main Content Container */}
       <main className="max-w-5xl mx-auto px-4 pt-5">
-        <SyncPipelineDrawer
-          open={syncOpen}
-          running={syncRunning}
-          events={syncEvents}
-          onClose={() => setSyncOpen(false)}
-        />
+        {syncOpen && (
+          <Suspense fallback={null}>
+            <SyncPipelineDrawer
+              open={syncOpen}
+              running={syncRunning}
+              events={syncEvents}
+              onClose={() => setSyncOpen(false)}
+            />
+          </Suspense>
+        )}
 
         {activeTab === 'WALLET' && (
           <WalletView
@@ -472,47 +530,53 @@ export const App: React.FC = () => {
         )}
 
         {activeTab === 'HOUSEHOLD' && (
-          <HouseholdView
-            activeBills={activeBills}
-            users={users}
-            selectedPeriod={selectedPeriod}
-            isAdmin={isAdmin}
-            onSaveUser={handleSaveUser}
-            onDeleteUser={handleDeleteUser}
-            onSelectScopeAndGoWallet={uid => {
-              setScopeUserId(uid);
-              setActiveTab('WALLET');
-            }}
-          />
+          <Suspense fallback={<ViewFallback />}>
+            <HouseholdView
+              activeBills={activeBills}
+              users={users}
+              selectedPeriod={selectedPeriod}
+              isAdmin={isAdmin}
+              onSaveUser={handleSaveUser}
+              onDeleteUser={handleDeleteUser}
+              onSelectScopeAndGoWallet={uid => {
+                setScopeUserId(uid);
+                setActiveTab('WALLET');
+              }}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'CATALOG' && (
-          <CatalogAndSourcesView
-            bills={bills}
-            tables={data?.sources.tables || []}
-            emails={data?.sources.emails || []}
-            apis={data?.sources.apis || []}
-            users={users}
-            dataParsers={data?.enums?.dataParser || { CPFL_EMAIL: 'cpflEmailParser', CORSAN_EMAIL: 'corsanEmailParser' }}
-            isAdmin={isAdmin}
-            onRefresh={loadBootstrap}
-          />
+          <Suspense fallback={<ViewFallback />}>
+            <CatalogAndSourcesView
+              bills={bills}
+              tables={data?.sources.tables || []}
+              emails={data?.sources.emails || []}
+              apis={data?.sources.apis || []}
+              users={users}
+              dataParsers={data?.enums?.dataParser || { CPFL_EMAIL: 'cpflEmailParser', CORSAN_EMAIL: 'corsanEmailParser' }}
+              isAdmin={isAdmin}
+              onRefresh={refreshData}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'REPORTS' && (
-          <ReportsAndSettingsView
-            users={users}
-            isAdmin={isAdmin}
-            vapidPublicKey={session?.vapidPublicKey}
-            onRefreshBootstrap={loadBootstrap}
-          />
+          <Suspense fallback={<ViewFallback />}>
+            <ReportsAndSettingsView
+              users={users}
+              isAdmin={isAdmin}
+              vapidPublicKey={session?.vapidPublicKey}
+              onRefreshBootstrap={refreshData}
+            />
+          </Suspense>
         )}
       </main>
 
       {/* Mobile Native Bottom Tab Bar */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 backdrop-blur-xl bg-[var(--wallet-surface)]/90 border-t border-[var(--wallet-border-strong)] px-2 pb-[env(safe-area-inset-bottom)] no-print">
         <div className="grid grid-cols-4 h-16">
-          {navItems.map(item => {
+          {NAV_ITEMS.map(item => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -534,33 +598,37 @@ export const App: React.FC = () => {
 
       {/* Slide-Over / Bottom Sheet for Bill Details, PDF & PIX */}
       {(selectedBill || creatingBill) && (
-        <BillDetailSheet
-          bill={selectedBill}
-          isNew={creatingBill}
-          defaultPeriod={selectedPeriod === 'ALL' ? currentRefPeriod() : selectedPeriod}
-          users={users}
-          availablePdfs={data?.sources.availablePdfs || []}
-          isAdmin={isAdmin}
-          onClose={() => {
-            setSelectedBillId(null);
-            setCreatingBill(false);
-          }}
-          onTogglePaid={handleTogglePaid}
-          onSave={handleSaveActiveBill}
-          onDelete={handleDeleteActiveBill}
-          onUploadPdf={handleUploadPdf}
-        />
+        <Suspense fallback={null}>
+          <BillDetailSheet
+            bill={selectedBill}
+            isNew={creatingBill}
+            defaultPeriod={selectedPeriod === 'ALL' ? currentRefPeriod() : selectedPeriod}
+            users={users}
+            availablePdfs={data?.sources.availablePdfs || []}
+            isAdmin={isAdmin}
+            onClose={() => {
+              setSelectedBillId(null);
+              setCreatingBill(false);
+            }}
+            onTogglePaid={handleTogglePaid}
+            onSave={handleSaveActiveBill}
+            onDelete={handleDeleteActiveBill}
+            onUploadPdf={handleUploadPdf}
+          />
+        </Suspense>
       )}
 
       {/* Guided Pay Flow Modal */}
       {guidedQueue && (
-        <GuidedPayModal
-          bills={guidedQueue}
-          users={users}
-          scopeUserId={scopeUserId}
-          onClose={() => setGuidedQueue(null)}
-          onPayBill={handleTogglePaid}
-        />
+        <Suspense fallback={null}>
+          <GuidedPayModal
+            bills={guidedQueue}
+            users={users}
+            scopeUserId={scopeUserId}
+            onClose={() => setGuidedQueue(null)}
+            onPayBill={handleTogglePaid}
+          />
+        </Suspense>
       )}
 
       {/* Floating Feedback Toast */}

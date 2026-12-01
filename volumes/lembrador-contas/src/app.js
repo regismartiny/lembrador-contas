@@ -1,7 +1,6 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
-import fs from 'fs';
 import path from 'path';
 import favicon from 'serve-favicon';
 import logger from './util/logger.js';
@@ -65,6 +64,43 @@ app.use(helmet({
 app.set('views', path.join(__dirname, 'views'));
 app.set('view engine', 'ejs');
 
+// Health check — public, lightweight, bypasses rate-limit, request logging & session
+app.get('/health', function (req, res) {
+    if (db.Mongoose?.connection?.readyState !== 1) {
+        return res.status(503).json({ status: 'error', db: 'disconnected' });
+    }
+    return res.status(200).json({ status: 'ok' });
+});
+
+app.use(favicon(path.join(__dirname, 'public', 'favicon.ico'), { maxAge: 86400000 }));
+
+// Static assets served before rate-limiter & auth with cache headers
+app.use('/assets', express.static(path.join(spaDistDir, 'assets'), {
+    immutable: true,
+    maxAge: '1y',
+}));
+app.use(express.static(spaDistDir, {
+    index: false,
+    maxAge: '1d',
+    setHeaders(res, filePath) {
+        if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+        }
+    },
+}));
+app.use(express.static(path.join(__dirname, 'public'), {
+    maxAge: '1d',
+    setHeaders(res, filePath) {
+        if (filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-cache');
+        }
+    },
+}));
+app.use('/jquery', express.static(__dirname + './../node_modules/jquery/dist/', { maxAge: '7d' }));
+app.use('/jquery-mask', express.static(__dirname + './../node_modules/jquery-mask-plugin/dist/', { maxAge: '7d' }));
+app.use('/popperjs', express.static(__dirname + './../node_modules/popper.js/dist/umd/', { maxAge: '7d' }));
+app.use('/bootstrap', express.static(__dirname + './../node_modules/bootstrap/dist/', { maxAge: '7d' }));
+
 // rate limiter
 const limiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -89,18 +125,9 @@ app.use(function requestLogger(req, res, next) {
 
 app.use(limiter);
 
-app.use(favicon(path.join(__dirname, 'public', 'favicon.ico')));
-app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 app.use(cookieParser());
-
-// Static assets served before auth so SPA bundles, CSS/JS, manifest & SW are always reachable
-app.use(express.static(spaDistDir, { index: false }));
-app.use(express.static(path.join(__dirname, 'public')));
-app.use('/jquery', express.static(__dirname + './../node_modules/jquery/dist/'));
-app.use('/jquery-mask', express.static(__dirname + './../node_modules/jquery-mask-plugin/dist/'));
-app.use('/popperjs', express.static(__dirname + './../node_modules/popper.js/dist/umd/'));
-app.use('/bootstrap', express.static(__dirname + './../node_modules/bootstrap/dist/'));
 
 // Session — must come after static assets but before any authenticated routes
 const sessionOptions = {
@@ -122,14 +149,6 @@ if (process.env.NODE_ENV !== 'test' && typeof db.Mongoose?.connection?.asPromise
 }
 
 app.use(session(sessionOptions));
-
-// Health check — public, used by Docker and load balancers
-app.get('/health', function (req, res) {
-    if (db.Mongoose?.connection?.readyState !== 1) {
-        return res.status(503).json({ status: 'error', db: 'disconnected' });
-    }
-    return res.status(200).json({ status: 'ok' });
-});
 
 // Cloudflare Access — verify JWT and auto-authenticate if present
 app.use(cloudflareAuth);
@@ -155,10 +174,9 @@ app.use(requireAuth);
 
 // Dedicated SPA routes for the React 19 Household Wallet UI
 const serveSpa = function (_req, res, next) {
-    if (fs.existsSync(spaIndexFile)) {
-        return res.sendFile(spaIndexFile);
-    }
-    next();
+    res.sendFile(spaIndexFile, (err) => {
+        if (err) next();
+    });
 };
 
 app.get(['/carteira', '/rateio', '/catalogo', '/fontes', '/relatorios', '/ajustes', '/app', '/app/*'], serveSpa);

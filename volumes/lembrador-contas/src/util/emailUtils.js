@@ -1,9 +1,13 @@
 import base64Util from './base64Util.js';
 import logger from './logger.js';
-import PDFParser from 'pdf2json';
 
 async function loadGmail() {
     return (await import('./gmail.js')).default;
+}
+
+async function loadPDFParser() {
+    const mod = await import('pdf2json');
+    return mod.default || mod;
 }
 
 async function getMessagesByDateInterval(sender, subject, startDate, endDate) {
@@ -86,20 +90,23 @@ async function getAttachmentFromMessage(message) {
 
 async function getPDFFromAttachment(attData) {
     const binArray = base64Util.base64ToBin(attData);
+    const PDFParser = await loadPDFParser();
 
     const savedWorker = globalThis.Worker;
     globalThis.Worker = undefined;
     try {
-        let pdfParser = new PDFParser();
-
-        pdfParser.on("pdfParser_dataError", errData => logger.error({ err: errData.parserError }, 'Failed to parse email PDF'));
+        const pdfParser = new PDFParser();
 
         logger.debug('Parsing email PDF attachment');
-        pdfParser.parseBuffer(binArray);
-        let pdfData = await new Promise(function (resolve) {
-            pdfParser.on("pdfParser_dataReady", (pdfData) => {
-                resolve(pdfData);
+        const pdfData = await new Promise((resolve, reject) => {
+            pdfParser.on('pdfParser_dataError', errData => {
+                logger.error({ err: errData.parserError }, 'Failed to parse email PDF');
+                reject(errData.parserError || new Error('Failed to parse email PDF'));
             });
+            pdfParser.on('pdfParser_dataReady', (data) => {
+                resolve(data);
+            });
+            pdfParser.parseBuffer(binArray);
         });
         return pdfData;
     } finally {

@@ -16,6 +16,9 @@ pushNotificationSubscriptionSchema.pre('save', function (next) {
     next()
 })
 
+pushNotificationSubscriptionSchema.index({ endpoint: 1 })
+pushNotificationSubscriptionSchema.index({ expirationTime: 1 })
+
 const PushNotificationSubscription = mongoose.model('pushnotificationsubscriptioncollection', pushNotificationSubscriptionSchema, 'pushnotificationsubscriptioncollection')
 
 export { PushNotificationSubscription }

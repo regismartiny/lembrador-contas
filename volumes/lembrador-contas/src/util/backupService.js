@@ -258,17 +258,25 @@ async function mergeCollectionDocs(Model, docs) {
     }
 }
 
+async function countCollectionDocs(Model) {
+    if (typeof Model.countDocuments === 'function') {
+        return await Model.countDocuments({});
+    }
+    const docs = await fetchCollectionDocs(Model);
+    return docs.length;
+}
+
 /**
  * Returns current document counts for every backed-up collection.
  */
 export async function getDatabaseStats() {
     const items = await Promise.all(
         BACKUP_COLLECTIONS.map(async (descriptor) => {
-            const docs = await fetchCollectionDocs(descriptor.getModel());
+            const count = await countCollectionDocs(descriptor.getModel());
             return {
                 key: descriptor.key,
                 label: descriptor.label,
-                count: docs.length,
+                count,
             };
         })
     );

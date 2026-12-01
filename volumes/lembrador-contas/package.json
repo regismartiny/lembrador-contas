@@ -7,7 +7,7 @@
     "dev": "bun run --watch ./src/bin/www",
     "dev:client": "vite",
     "build:client": "vite build",
-    "start": "bun run ./src/bin/www",
+    "start": "bun --smol run ./src/bin/www",
     "test": "cross-env SESSION_SECRET=test-secret bun test",
     "test:coverage": "cross-env SESSION_SECRET=test-secret bun test --coverage",
     "test:watch": "cross-env SESSION_SECRET=test-secret bun test --watch",

@@ -4,6 +4,35 @@ import { validateExternalApiUrl } from './urlValidator.js';
 
 let _processingLock = false;
 
+async function loadSourcesById(Model, bills) {
+    const map = new Map();
+    if (!bills || bills.length === 0) return map;
+    const uniqueIds = Array.from(new Set(bills.map(b => b.valueSourceId).filter(Boolean)));
+    if (uniqueIds.length === 0) return map;
+
+    await Promise.all(uniqueIds.map(async (id) => {
+        try {
+            const doc = await Model.findById(id).lean();
+            if (doc) map.set(String(id), doc);
+        } catch (err) {
+            logger.warn({ err, sourceId: String(id) }, 'Failed to load bill value source');
+        }
+    }));
+    return map;
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+    if (items.length === 0) return;
+    let nextIndex = 0;
+    const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+        while (nextIndex < items.length) {
+            const idx = nextIndex++;
+            await worker(items[idx]);
+        }
+    });
+    await Promise.all(workers);
+}
+
 async function processBills(bills, selectedPeriods, onProgress) {
     if (_processingLock) {
         logger.warn('processBills is already running; skipping concurrent invocation');
@@ -12,14 +41,16 @@ async function processBills(bills, selectedPeriods, onProgress) {
     _processingLock = true;
     const emit = typeof onProgress === 'function' ? onProgress : () => {};
     try {
-        let billsSourceTable = bills.filter(bill => db.ValueSourceTypeEnum[bill.valueSourceType]==db.ValueSourceTypeEnum.TABLE)
-        const periods = selectedPeriods ? JSON.parse(selectedPeriods) : await getDefaultPeriods(billsSourceTable)
+        const billsSourceTable = bills.filter(bill => db.ValueSourceTypeEnum[bill.valueSourceType]==db.ValueSourceTypeEnum.TABLE)
+        const tableMap = await loadSourcesById(db.Table, billsSourceTable)
+        const periods = selectedPeriods ? JSON.parse(selectedPeriods) : await getDefaultPeriods(billsSourceTable, tableMap)
         logger.info({ periods, billCount: bills.length }, 'Processing bills')
 
-        let billsSourceEmail = bills.filter(bill => db.ValueSourceTypeEnum[bill.valueSourceType]==db.ValueSourceTypeEnum.EMAIL)
-        let billsSourceApi = bills.filter(bill => db.ValueSourceTypeEnum[bill.valueSourceType]==db.ValueSourceTypeEnum.API)
+        const billsSourceEmail = bills.filter(bill => db.ValueSourceTypeEnum[bill.valueSourceType]==db.ValueSourceTypeEnum.EMAIL)
+        const billsSourceApi = bills.filter(bill => db.ValueSourceTypeEnum[bill.valueSourceType]==db.ValueSourceTypeEnum.API)
 
-        const nonFuturePeriods = periods.filter(p => !isFuturePeriod(p))
+        const nowRef = new Date()
+        const nonFuturePeriods = periods.filter(p => !isFuturePeriod(p, nowRef))
 
         emit({
             stage: 'started',
@@ -33,7 +64,7 @@ async function processBills(bills, selectedPeriods, onProgress) {
         });
 
         const promises = [
-            findActiveTableBills(billsSourceTable, periods).then(res => {
+            findActiveTableBills(billsSourceTable, periods, tableMap).then(res => {
                 emit({ stage: 'source_done', source: 'TABLE', count: res.length });
                 return res;
             }),
@@ -48,7 +79,7 @@ async function processBills(bills, selectedPeriods, onProgress) {
         ]
         const activeBills = await runParallel(promises)
 
-        for (const activeBill of activeBills) {
+        await runWithConcurrency(activeBills, 8, async (activeBill) => {
             const now = new Date();
             const setFields = {
                 users: activeBill.users,
@@ -88,7 +119,7 @@ async function processBills(bills, selectedPeriods, onProgress) {
             }).catch((err) => {
                 logger.error({ err }, 'Failed to save processed bill')
             })
-        }
+        });
 
         logger.info({ periods, processedBillCount: activeBills.length }, 'Finished processing bills')
         emit({ stage: 'completed', processedCount: activeBills.length });
@@ -102,7 +133,7 @@ function getSum(total, num) {
     return total + ((isNaN(num) || num == undefined) ? 0 : num);
 }
 
-async function getDefaultPeriods(billsSourceTable) {
+async function getDefaultPeriods(billsSourceTable, preloadedTableMap = null) {
     let currentDate = new Date()
     let previousMonthDate = new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1)
     let periods = [
@@ -111,11 +142,12 @@ async function getDefaultPeriods(billsSourceTable) {
     ]
 
     if (billsSourceTable && billsSourceTable.length > 0) {
+        const tableMap = preloadedTableMap || await loadSourcesById(db.Table, billsSourceTable)
         // Only include periods that are the previous month, current month or in the future
         const cutoffYear = previousMonthDate.getFullYear()
         const cutoffMonth = previousMonthDate.getMonth()
         for (const bill of billsSourceTable) {
-            let table = await db.Table.findById(bill.valueSourceId).lean().catch(() => null)
+            const table = tableMap.get(String(bill.valueSourceId))
             if (!table || !table.data) continue
             for (const data of table.data) {
                 if (data.period && data.period.month && data.period.year) {
@@ -133,8 +165,7 @@ async function getDefaultPeriods(billsSourceTable) {
     return deduplicatePeriods(periods)
 }
 
-function isFuturePeriod(period) {
-    const now = new Date()
+function isFuturePeriod(period, now = new Date()) {
     if (period.year > now.getFullYear()) return true
     if (period.year < now.getFullYear()) return false
     return period.month > now.getMonth()
@@ -150,24 +181,25 @@ function deduplicatePeriods(periods) {
     }).sort((a, b) => a.year - b.year || a.month - b.month)
 }
 
-async function findActiveTableBills(billsSourceTable, periods) {
+async function findActiveTableBills(billsSourceTable, periods, preloadedTableMap = null) {
     logger.debug({ billCount: billsSourceTable.length, periodCount: periods.length }, 'Processing table-backed bills')
-    const promises = []
+    const tableMap = preloadedTableMap || await loadSourcesById(db.Table, billsSourceTable)
+    const bills = []
     for (const period of periods) {
         for (const bill of billsSourceTable) {
-            promises.push(findTableBills(bill, period))
+            const table = tableMap.get(String(bill.valueSourceId))
+            const found = buildTableBills(bill, period, table)
+            if (found.length > 0) bills.push(...found)
         }
     }
-    const bills = await runParallel(promises)
     logger.debug({ resultCount: bills.length }, 'Finished processing table-backed bills')
     return bills
 }
 
-async function findTableBills(bill, period) {
+function buildTableBills(bill, period, table) {
     logger.debug({ billId: bill._id?.toString(), period }, 'Processing table-backed bill')
 
-    let bills = []
-    let table = await db.Table.findById(bill.valueSourceId).lean()
+    const bills = []
     if (!table) {
         logger.debug({ billId: bill._id?.toString() }, 'Bill table configuration was not found')
         return bills;
@@ -225,10 +257,11 @@ function filterCurrentPeriodData(data, period) {
 
 async function findActiveEmailBills(billsSourceEmail, periods) {
     logger.debug({ billCount: billsSourceEmail.length, periodCount: periods.length }, 'Processing email-backed bills')
+    const emailMap = await loadSourcesById(db.Email, billsSourceEmail)
     const promises = []
     for (const period of periods) {
         for (const bill of billsSourceEmail) {
-            promises.push(findEmailBills(bill, period))
+            promises.push(findEmailBills(bill, period, emailMap.get(String(bill.valueSourceId))))
         }
     }
     const bills = await runParallel(promises)
@@ -236,9 +269,9 @@ async function findActiveEmailBills(billsSourceEmail, periods) {
     return bills
 }
 
-async function findEmailBills(bill, period) {
+async function findEmailBills(bill, period, preloadedEmail = undefined) {
     let bills = []
-    let email = await db.Email.findById(bill.valueSourceId).lean()
+    let email = preloadedEmail !== undefined ? preloadedEmail : await db.Email.findById(bill.valueSourceId).lean()
     if (!email) {
         logger.warn({ billId: bill._id?.toString() }, 'Email configuration for bill was not found')
         return bills
@@ -276,10 +309,11 @@ async function parseEmailData(email, period) {
 
 async function findActiveApiBills(billsSourceApi, periods) {
     logger.debug({ billCount: billsSourceApi.length, periodCount: periods.length }, 'Processing API-backed bills')
+    const apiMap = await loadSourcesById(db.API, billsSourceApi)
     const promises = []
     for (const period of periods) {
         for (const bill of billsSourceApi) {
-            promises.push(findApiBills(bill, period))
+            promises.push(findApiBills(bill, period, apiMap.get(String(bill.valueSourceId))))
         }
     }
     const bills = await runParallel(promises)
@@ -287,9 +321,9 @@ async function findActiveApiBills(billsSourceApi, periods) {
     return bills
 }
 
-async function findApiBills(bill, period) {
+async function findApiBills(bill, period, preloadedApi = undefined) {
     let bills = []
-    let api = await db.API.findById(bill.valueSourceId).lean()
+    let api = preloadedApi !== undefined ? preloadedApi : await db.API.findById(bill.valueSourceId).lean()
     if (!api) {
         logger.warn({ billId: bill._id?.toString() }, 'API configuration for bill was not found')
         return bills

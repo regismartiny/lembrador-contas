@@ -1,21 +1,14 @@
 export default {
     base64ToBin: function (base64str) {
-        const text = this.base64ToText(base64str);
-        const len = text.length;
-        const buffer = new ArrayBuffer(len);
-        const view = new Uint8Array(buffer);
-
-        for (let i = 0; i < len; i++)
-            view[i] = text.charCodeAt(i);
-
-        return view;
+        if (!base64str) return new Uint8Array(0);
+        const buf = Buffer.from(base64str.replace(/\s/g, ''), 'base64');
+        return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
     },
     fixBase64: function (base64String) {
-        let base64 = (base64String).replace(/_/g, '/'); //Replace this characters
-        base64 = base64.replace(/-/g, '+');
-        return base64;
+        return base64String.replace(/_/g, '/').replace(/-/g, '+');
     },
     base64ToText: function (base64String) {
-        return atob(base64String.replace(/\s/g, ''));// decode base64 string, remove space for IE compatibility
+        if (!base64String) return '';
+        return Buffer.from(base64String.replace(/\s/g, ''), 'base64').toString('latin1');
     }
 }

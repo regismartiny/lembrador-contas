@@ -1,11 +1,10 @@
 import emailUtils from '../util/emailUtils.js';
 import base64Util from '../util/base64Util.js';
 import { JSDOM } from 'jsdom';
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
-import puppeteer from 'puppeteer';
 import fs from 'fs';
 import path from 'path';
 import logger from '../util/logger.js';
+import { findHTMLPart, parseBrazilianCurrency } from './parserHelpers.js';
 
 const DOWNLOADS_DIR = path.join(process.cwd(), 'downloads');
 const BROWSER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -14,26 +13,101 @@ const ALLOWED_BILL_HOSTS = new Set([
     'cliente.aegea.com.br',
     'api.aegea.com.br',
 ]);
+const BLOCKED_RESOURCE_TYPES = new Set(['image', 'stylesheet', 'font', 'media']);
 const DOWNLOADS_RETENTION_DAYS = parseInt(process.env.DOWNLOADS_RETENTION_DAYS || '7', 10);
+const BROWSER_IDLE_TIMEOUT_MS = parseInt(process.env.PUPPETEER_IDLE_TIMEOUT_MS || '60000', 10);
 
-// Reusable Puppeteer browser instance (module-level)
+// Lazy-loaded heavy modules (avoids loading Chromium bindings & PDF.js into memory until actually needed)
+let _puppeteerPromise = null;
+let _pdfjsPromise = null;
+
+async function loadPuppeteer() {
+    if (!_puppeteerPromise) {
+        _puppeteerPromise = import('puppeteer').then(mod => mod.default || mod);
+    }
+    return _puppeteerPromise;
+}
+
+async function loadPdfjs() {
+    if (!_pdfjsPromise) {
+        _pdfjsPromise = import('pdfjs-dist/legacy/build/pdf.mjs');
+    }
+    return _pdfjsPromise;
+}
+
+// Reusable Puppeteer browser instance with concurrency mutex & idle auto-shutdown
 let _browser = null;
+let _browserLaunchPromise = null;
+let _browserIdleTimer = null;
+let _activePages = 0;
+
+function clearIdleTimer() {
+    if (_browserIdleTimer) {
+        clearTimeout(_browserIdleTimer);
+        _browserIdleTimer = null;
+    }
+}
+
+function scheduleIdleClose() {
+    clearIdleTimer();
+    if (_activePages > 0 || !_browser || BROWSER_IDLE_TIMEOUT_MS <= 0) return;
+    _browserIdleTimer = setTimeout(() => {
+        if (_activePages === 0 && _browser) {
+            logger.debug('Closing idle Puppeteer browser to reclaim memory');
+            closeBrowser();
+        }
+    }, BROWSER_IDLE_TIMEOUT_MS);
+    _browserIdleTimer.unref?.();
+}
+
+function isBrowserAlive(browser) {
+    if (!browser) return false;
+    if (typeof browser.connected === 'boolean') return browser.connected;
+    const proc = typeof browser.process === 'function' ? browser.process() : browser.process;
+    return Boolean(proc && proc.exitCode === null);
+}
 
 async function getBrowser() {
-    if (_browser && _browser.process && _browser.process.exitCode === null) {
+    clearIdleTimer();
+    if (isBrowserAlive(_browser)) {
         return _browser;
     }
-    _browser = await puppeteer.launch({
-        headless: true,
-        args: ['--no-sandbox', '--disable-setuid-sandbox']
-    });
-    return _browser;
+    if (_browser) {
+        closeBrowser();
+    }
+    if (!_browserLaunchPromise) {
+        _browserLaunchPromise = (async () => {
+            const puppeteer = await loadPuppeteer();
+            const browser = await puppeteer.launch({
+                headless: true,
+                args: [
+                    '--no-sandbox',
+                    '--disable-setuid-sandbox',
+                    '--disable-dev-shm-usage',
+                    '--disable-gpu',
+                    '--disable-extensions',
+                    '--disable-background-networking',
+                    '--disable-default-apps',
+                    '--disable-sync',
+                    '--metrics-recording-only',
+                    '--no-first-run',
+                ],
+            });
+            _browser = browser;
+            return browser;
+        })().finally(() => {
+            _browserLaunchPromise = null;
+        });
+    }
+    return _browserLaunchPromise;
 }
 
 function closeBrowser() {
+    clearIdleTimer();
     if (_browser) {
-        _browser.close().catch(() => {});
+        const toClose = _browser;
         _browser = null;
+        toClose.close().catch(() => {});
     }
 }
 
@@ -41,22 +115,28 @@ process.on('exit', closeBrowser);
 process.on('SIGTERM', closeBrowser);
 process.on('SIGINT', closeBrowser);
 
-// Cleanup old downloads
-function cleanupDownloads() {
+// Non-blocking cleanup of old downloads
+async function cleanupDownloads() {
     try {
-        const files = fs.readdirSync(DOWNLOADS_DIR);
+        const files = await fs.promises.readdir(DOWNLOADS_DIR);
         const now = Date.now();
         const maxAge = DOWNLOADS_RETENTION_DAYS * 24 * 60 * 60 * 1000;
         for (const file of files) {
             const filePath = path.join(DOWNLOADS_DIR, file);
-            const stat = fs.statSync(filePath);
-            if (now - stat.mtimeMs > maxAge) {
-                fs.unlinkSync(filePath);
-                logger.debug({ file }, 'Removed old download');
+            try {
+                const stat = await fs.promises.stat(filePath);
+                if (now - stat.mtimeMs > maxAge) {
+                    await fs.promises.unlink(filePath);
+                    logger.debug({ file }, 'Removed old download');
+                }
+            } catch {
+                // ignore individual file errors
             }
         }
     } catch (e) {
-        logger.warn({ err: e }, 'Failed to clean up downloads directory');
+        if (e?.code !== 'ENOENT') {
+            logger.warn({ err: e }, 'Failed to clean up downloads directory');
+        }
     }
 }
 
@@ -116,19 +196,6 @@ async function parseEmailData(message) {
     }
 }
 
-function findHTMLPart(payload) {
-    if (payload.mimeType === 'text/html' && payload.body && payload.body.data) {
-        return payload.body.data;
-    }
-    if (payload.parts) {
-        for (const part of payload.parts) {
-            const result = findHTMLPart(part);
-            if (result) return result;
-        }
-    }
-    return null;
-}
-
 function extractHTMLBody(message) {
     const encodedData = findHTMLPart(message.payload);
     if (!encodedData) return null;
@@ -136,15 +203,28 @@ function extractHTMLBody(message) {
     return base64Util.base64ToText(fixed);
 }
 
+const FAST_INVOICE_LINK_RE = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>[^<]*Clique aqui para ver sua fatura/i;
+
 function extractPDFLink(html) {
+    if (!html) return null;
+    const fastMatch = FAST_INVOICE_LINK_RE.exec(html);
+    if (fastMatch && fastMatch[1]) {
+        const decodedHref = fastMatch[1].replace(/&amp;/g, '&');
+        return isAllowedBillUrl(decodedHref) ? new URL(decodedHref).href : null;
+    }
+
     const dom = new JSDOM(html);
-    const anchors = dom.window.document.querySelectorAll('a');
-    const link = Array.from(anchors).find(a =>
-        a.textContent.includes('Clique aqui para ver sua fatura')
-    );
-    if (!link) return null;
-    const href = link.getAttribute('href') || link.href;
-    return isAllowedBillUrl(href) ? new URL(href).href : null;
+    try {
+        const anchors = dom.window.document.querySelectorAll('a');
+        const link = Array.from(anchors).find(a =>
+            a.textContent.includes('Clique aqui para ver sua fatura')
+        );
+        if (!link) return null;
+        const href = link.getAttribute('href') || link.href;
+        return isAllowedBillUrl(href) ? new URL(href).href : null;
+    } finally {
+        dom.window.close();
+    }
 }
 
 function isAllowedBillUrl(value) {
@@ -201,13 +281,16 @@ async function downloadPDF(url) {
     }
 
     let page = null;
+    _activePages++;
     try {
         const browser = await getBrowser();
         
         page = await browser.newPage();
         await page.setRequestInterception(true);
         page.on('request', request => {
-            const requestAction = isAllowedBillUrl(request.url())
+            const resourceType = typeof request.resourceType === 'function' ? request.resourceType() : '';
+            const allowed = isAllowedBillUrl(request.url()) && !BLOCKED_RESOURCE_TYPES.has(resourceType);
+            const requestAction = allowed
                 ? request.continue()
                 : request.abort();
             requestAction.catch(error => {
@@ -386,7 +469,7 @@ async function downloadPDF(url) {
             })().catch(reject);
         });
         
-        return persistPDFBuffer(pdfBuffer);
+        return await persistPDFBuffer(pdfBuffer);
     } catch (e) {
         logger.error({ err: e }, 'Failed to download PDF via browser');
         throw e;
@@ -394,17 +477,19 @@ async function downloadPDF(url) {
         if (page) {
             await page.close().catch(() => {});
         }
+        _activePages = Math.max(0, _activePages - 1);
+        scheduleIdleClose();
     }
 }
 
-function persistPDFBuffer(pdfBuffer) {
+async function persistPDFBuffer(pdfBuffer) {
     if (!pdfBuffer.toString('ascii', 0, 5).startsWith('%PDF')) {
         throw new Error('Downloaded content is not a valid PDF');
     }
 
-    fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
+    await fs.promises.mkdir(DOWNLOADS_DIR, { recursive: true });
     const filename = `corsan_fatura_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.pdf`;
-    fs.writeFileSync(path.join(DOWNLOADS_DIR, filename), pdfBuffer);
+    await fs.promises.writeFile(path.join(DOWNLOADS_DIR, filename), pdfBuffer);
     return { buffer: pdfBuffer, filename };
 }
 
@@ -448,8 +533,10 @@ function extractPDFBufferFromApiBody(body) {
 }
 
 async function parsePDFBuffer(buffer) {
+    let pdf = null;
     try {
-        const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;
+        const pdfjsLib = await loadPdfjs();
+        pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;
         
         const pages = [];
         for (let i = 1; i <= pdf.numPages; i++) {
@@ -463,12 +550,15 @@ async function parsePDFBuffer(buffer) {
             }));
             
             pages.push({ Texts: texts });
+            page.cleanup?.();
         }
         
         return { Pages: pages };
     } catch (e) {
         logger.error({ err: e }, 'Failed to parse PDF with pdf.js');
         throw new Error('Failed to parse CORSAN PDF', { cause: e });
+    } finally {
+        await pdf?.destroy?.().catch(() => {});
     }
 }
 
@@ -524,13 +614,6 @@ function extractTotalFromPDF(pdfData) {
 
     logger.warn({ pageCount: pdfData.Pages.length }, 'CORSAN invoice total was not found in PDF');
     throw new Error('TOTAL (R$) not found in CORSAN PDF');
-}
-
-function parseBrazilianCurrency(value) {
-    const normalized = value.includes(',')
-        ? value.replace(/\./g, '').replace(',', '.')
-        : value;
-    return parseFloat(normalized);
 }
 
 function isInvoiceTotalLabel(value) {

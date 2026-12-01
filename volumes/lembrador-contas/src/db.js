@@ -35,7 +35,11 @@ export async function connectDB() {
     const options = {
         user: DB_USER,
         pass: DB_PASS,
-        dbName: DB_NAME
+        dbName: DB_NAME,
+        maxPoolSize: parseInt(process.env.MONGODB_MAX_POOL_SIZE || '10', 10),
+        minPoolSize: 1,
+        maxIdleTimeMS: 30000,
+        serverSelectionTimeoutMS: 10000,
     }
 
     const dbUrl = `mongodb://${DB_ADDRESS}:${DB_PORT}`

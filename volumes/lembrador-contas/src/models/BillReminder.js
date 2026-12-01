@@ -22,6 +22,8 @@ billReminderSchema.pre('save', function (next) {
     next()
 })
 
+billReminderSchema.index({ activeBill: 1, notifiedAt: 1 })
+
 const BillReminder = mongoose.model('billremindercollection', billReminderSchema, 'billremindercollection')
 
 export { BillReminder }

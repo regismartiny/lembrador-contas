@@ -2,7 +2,7 @@ import base64Util from '../util/base64Util.js';
 import emailUtils from '../util/emailUtils.js';
 import logger from '../util/logger.js';
 import jsdom from 'jsdom';
-import { findHTMLPart, parseBrazilianCurrency } from './corsanEmailParser.js';
+import { findHTMLPart, parseBrazilianCurrency } from './parserHelpers.js';
 
 export async function fetch(address, subject, period) {
     let startDate = new Date(period.year, period.month, 1)
@@ -59,22 +59,26 @@ export function parseEmailData(msg) {
 
 export function parseHTML(text) {
     const dom = new jsdom.JSDOM(text)
-    const elemValor = querySelectorIncludesText(dom, 'span', 'R$')
-    const elemVencimento = elemValor.parentElement.parentElement.previousElementSibling.childNodes[0].childNodes[1]
-    const elemMesReferencia = elemValor.parentElement.parentElement.previousElementSibling.previousElementSibling.childNodes[0].childNodes[1]
-    const elemInstalacao = elemValor.parentElement.parentElement.previousElementSibling.previousElementSibling.previousElementSibling.childNodes[0].childNodes[1]
-    const valor = elemValor.innerHTML.substring(elemValor.innerHTML.indexOf('R$'))
-    const vencimento = elemVencimento.innerHTML.substring(4)
-    const mesReferencia = elemMesReferencia.innerHTML.substring(4)
-    const instalacao = elemInstalacao.innerHTML.substring(4)
-    const { pixCode, barcode } = extractPaymentCodesFromHTML(text)
-    return { 
-        instalacao, 
-        vencimento : parseDDMMYYYY(vencimento),
-        mesReferencia, 
-        valor : parseBrazilianCurrency(valor.replace(/&nbsp;/gi, ' ').replace(/^R\$\s*/i, '').trim()),
-        pixCode,
-        barcode,
+    try {
+        const elemValor = querySelectorIncludesText(dom, 'span', 'R$')
+        const elemVencimento = elemValor.parentElement.parentElement.previousElementSibling.childNodes[0].childNodes[1]
+        const elemMesReferencia = elemValor.parentElement.parentElement.previousElementSibling.previousElementSibling.childNodes[0].childNodes[1]
+        const elemInstalacao = elemValor.parentElement.parentElement.previousElementSibling.previousElementSibling.previousElementSibling.childNodes[0].childNodes[1]
+        const valor = elemValor.innerHTML.substring(elemValor.innerHTML.indexOf('R$'))
+        const vencimento = elemVencimento.innerHTML.substring(4)
+        const mesReferencia = elemMesReferencia.innerHTML.substring(4)
+        const instalacao = elemInstalacao.innerHTML.substring(4)
+        const { pixCode, barcode } = extractPaymentCodesFromHTML(text)
+        return { 
+            instalacao, 
+            vencimento : parseDDMMYYYY(vencimento),
+            mesReferencia, 
+            valor : parseBrazilianCurrency(valor.replace(/&nbsp;/gi, ' ').replace(/^R\$\s*/i, '').trim()),
+            pixCode,
+            barcode,
+        }
+    } finally {
+        dom.window.close()
     }
 }
 

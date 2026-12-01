@@ -132,21 +132,37 @@ export async function checkAndNotify(db, reminderDays) {
                 .map(r => r.activeBill.toString())
         );
 
-        for (const bill of unpaidBills) {
+        const billsToNotify = unpaidBills.filter(bill => {
             const billIdStr = bill._id ? bill._id.toString() : null;
-
-            // Skip if already notified
             if (billIdStr && notifiedBillIds.has(billIdStr)) {
                 logger.debug({ billId: billIdStr }, 'Bill reminder already exists');
-                continue;
+                return false;
             }
+            return true;
+        });
 
+        if (!billsToNotify.length) {
+            return;
+        }
+
+        // Load subscriptions once for the entire notification batch
+        let activeSubscriptions = await db.PushNotificationSubscription.find({}).lean();
+        if (!activeSubscriptions.length) {
+            logger.debug('No active push subscriptions');
+            return;
+        }
+
+        for (const bill of billsToNotify) {
+            const billIdStr = bill._id ? bill._id.toString() : null;
             const daysUntilDue = getDaysUntilDue(bill.dueDate, now);
             const title = 'Lembrador de Contas: Conta próxima do vencimento!';
             const body = formatDueMessage(bill.name, daysUntilDue);
 
-            // Send push to all subscriptions
-            const deliveredCount = await sendPushToAll(db, { title, body });
+            // Send push to all active subscriptions
+            const { deliveredCount, expiredSubs } = await sendPushToSubscriptions(db, activeSubscriptions, { title, body });
+            if (expiredSubs.size > 0) {
+                activeSubscriptions = activeSubscriptions.filter(s => !expiredSubs.has(s));
+            }
 
             // Create a BillReminder record only if at least one notification was delivered
             if (deliveredCount > 0 && billIdStr) {
@@ -169,54 +185,52 @@ export async function checkAndNotify(db, reminderDays) {
 }
 
 /**
- * Send a push notification to all active subscriptions.
- * Returns the number of notifications delivered successfully.
+ * Send a push notification to a pre-fetched list of active subscriptions in parallel.
+ * Returns delivered count and IDs of expired subscriptions removed from DB.
  */
-async function sendPushToAll(db, { title, body }) {
+async function sendPushToSubscriptions(db, subscriptions, { title, body }) {
     const vapidPublicKey = process.env.VAPID_PUBLIC_KEY;
     const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY;
     const vapidMailto = process.env.VAPID_MAILTO;
     let deliveredCount = 0;
+    const expiredSubs = new Set();
 
-    try {
-        const subscriptions = await db.PushNotificationSubscription.find({}).lean();
-
-        if (!subscriptions.length) {
-            logger.debug('No active push subscriptions');
-            return 0;
-        }
-
-        const payload = JSON.stringify({ title, body });
-
-        for (const sub of subscriptions) {
-            try {
-                await WebPush.sendNotification(
-                    {
-                        endpoint: sub.endpoint,
-                        keys: {
-                            p256dh: sub.keys.p256dh,
-                            auth: sub.keys.auth
-                        }
-                    },
-                    payload,
-                    { vapidDetails: { subject: `mailto:${vapidMailto}`, publicKey: vapidPublicKey, privateKey: vapidPrivateKey } }
-                );
-                deliveredCount++;
-                logger.debug('Push notification delivered');
-            } catch (err) {
-                if (err.statusCode === 410 || err.statusCode === 404) {
-                    logger.warn({ statusCode: err.statusCode }, 'Push subscription expired; removing it');
-                    await db.PushNotificationSubscription.deleteOne({ _id: sub._id });
-                } else {
-                    logger.error({ errorName: err.name, statusCode: err.statusCode }, 'Failed to send push notification');
-                }
-            }
-        }
-    } catch (err) {
-        logger.error({ err }, 'Failed to send push notifications');
+    if (!subscriptions.length) {
+        return { deliveredCount, expiredSubs };
     }
 
-    return deliveredCount;
+    const payload = JSON.stringify({ title, body });
+    const vapidOptions = {
+        vapidDetails: { subject: `mailto:${vapidMailto}`, publicKey: vapidPublicKey, privateKey: vapidPrivateKey }
+    };
+
+    await Promise.allSettled(subscriptions.map(async (sub) => {
+        try {
+            await WebPush.sendNotification(
+                {
+                    endpoint: sub.endpoint,
+                    keys: {
+                        p256dh: sub.keys.p256dh,
+                        auth: sub.keys.auth
+                    }
+                },
+                payload,
+                vapidOptions
+            );
+            deliveredCount++;
+            logger.debug('Push notification delivered');
+        } catch (err) {
+            if (err.statusCode === 410 || err.statusCode === 404) {
+                logger.warn({ statusCode: err.statusCode }, 'Push subscription expired; removing it');
+                expiredSubs.add(sub);
+                await db.PushNotificationSubscription.deleteOne({ _id: sub._id });
+            } else {
+                logger.error({ errorName: err.name, statusCode: err.statusCode }, 'Failed to send push notification');
+            }
+        }
+    }));
+
+    return { deliveredCount, expiredSubs };
 }
 
 /**
@@ -224,12 +238,23 @@ async function sendPushToAll(db, { title, body }) {
  */
 async function cleanupExpiredSubscriptions(db) {
     try {
+        const now = new Date();
+        if (typeof db.PushNotificationSubscription.deleteMany === 'function') {
+            const result = await db.PushNotificationSubscription.deleteMany({
+                expirationTime: { $ne: null, $lt: now }
+            });
+            const removed = result?.deletedCount || 0;
+            if (removed > 0) {
+                logger.info({ removedCount: removed }, 'Cleaned up expired push subscriptions');
+            }
+            return;
+        }
+
         const subscriptions = await db.PushNotificationSubscription.find({}).lean();
         let removed = 0;
 
         for (const sub of subscriptions) {
-            // Remove if past expiration time
-            if (sub.expirationTime && new Date(sub.expirationTime) < new Date()) {
+            if (sub.expirationTime && new Date(sub.expirationTime) < now) {
                 await db.PushNotificationSubscription.deleteOne({ _id: sub._id });
                 logger.info('Removed expired push subscription');
                 removed++;
@@ -237,7 +262,7 @@ async function cleanupExpiredSubscriptions(db) {
         }
 
         if (removed > 0) {
-                logger.info({ removedCount: removed }, 'Cleaned up expired push subscriptions');
+            logger.info({ removedCount: removed }, 'Cleaned up expired push subscriptions');
         }
     } catch (err) {
         logger.error({ err }, 'Failed to clean up expired push subscriptions');

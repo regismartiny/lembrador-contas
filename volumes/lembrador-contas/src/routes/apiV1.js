@@ -47,7 +47,7 @@ function getCandidateDownloadDirs() {
     return Array.from(new Set([cwdDownloads, appDownloads, repoDownloads]));
 }
 
-function findPdfFilePath(filename) {
+async function findPdfFilePathAsync(filename) {
     if (!filename || typeof filename !== 'string') return null;
     const safeName = path.basename(filename.trim());
     if (!safeName || !safeName.toLowerCase().endsWith('.pdf') || safeName !== filename.trim()) {
@@ -56,7 +56,8 @@ function findPdfFilePath(filename) {
     for (const dir of getCandidateDownloadDirs()) {
         const candidate = path.join(dir, safeName);
         try {
-            if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+            const stat = await fs.promises.stat(candidate);
+            if (stat.isFile()) {
                 return candidate;
             }
         } catch {
@@ -66,31 +67,35 @@ function findPdfFilePath(filename) {
     return null;
 }
 
-function getWritableDownloadsDir() {
+async function getWritableDownloadsDirAsync() {
     const dir = path.resolve(process.cwd(), 'downloads');
-    fs.mkdirSync(dir, { recursive: true });
+    await fs.promises.mkdir(dir, { recursive: true });
     return dir;
 }
 
-function listAvailablePdfFiles() {
+async function listAvailablePdfFilesAsync() {
     const found = new Map();
     for (const dir of getCandidateDownloadDirs()) {
         try {
-            if (!fs.existsSync(dir)) continue;
-            for (const file of fs.readdirSync(dir)) {
-                if (!file.toLowerCase().endsWith('.pdf')) continue;
+            const files = await fs.promises.readdir(dir);
+            await Promise.all(files.map(async (file) => {
+                if (!file.toLowerCase().endsWith('.pdf') || found.has(file)) return;
                 const full = path.join(dir, file);
-                const stat = fs.statSync(full);
-                if (stat.isFile() && !found.has(file)) {
-                    found.set(file, {
-                        filename: file,
-                        sizeBytes: stat.size,
-                        updatedAt: stat.mtime.toISOString(),
-                    });
+                try {
+                    const stat = await fs.promises.stat(full);
+                    if (stat.isFile() && !found.has(file)) {
+                        found.set(file, {
+                            filename: file,
+                            sizeBytes: stat.size,
+                            updatedAt: stat.mtime.toISOString(),
+                        });
+                    }
+                } catch {
+                    // ignore unreadable file
                 }
-            }
+            }));
         } catch {
-            // ignore
+            // ignore missing/inaccessible directory
         }
     }
     return Array.from(found.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -183,10 +188,14 @@ function periodToSortKey(refPeriod) {
     return year * 12 + (month - 1);
 }
 
-function serializeActiveBill(bill, prevValueMap = new Map(), configuredBillsByName = new Map()) {
+function serializeActiveBill(bill, prevValueMap = new Map(), configuredBillsByName = new Map(), availablePdfSet = null) {
     const configured = configuredBillsByName.get((bill.name || '').toLowerCase());
     const attachmentFilename = bill.attachmentFilename || '';
-    const hasPdf = Boolean(attachmentFilename && findPdfFilePath(attachmentFilename));
+    const hasPdf = Boolean(
+        attachmentFilename &&
+        availablePdfSet &&
+        availablePdfSet.has(path.basename(attachmentFilename.trim()))
+    );
     const currentKey = periodToSortKey(bill.referencePeriod);
     const prevKey = `${(bill.name || '').toLowerCase()}::${currentKey - 1}`;
     const prevValue = prevValueMap.has(prevKey) ? prevValueMap.get(prevKey) : null;
@@ -220,6 +229,18 @@ function serializeActiveBill(bill, prevValueMap = new Map(), configuredBillsByNa
         created_at: bill.created_at || null,
         updated_at: bill.updated_at || null,
     };
+}
+
+async function serializeSingleActiveBill(bill) {
+    const attachmentFilename = bill?.attachmentFilename || '';
+    let availablePdfSet = null;
+    if (attachmentFilename) {
+        const foundPath = await findPdfFilePathAsync(attachmentFilename);
+        if (foundPath) {
+            availablePdfSet = new Set([path.basename(foundPath)]);
+        }
+    }
+    return serializeActiveBill(bill, new Map(), new Map(), availablePdfSet);
 }
 
 function buildPreviousValueLookup(activeBills) {
@@ -304,13 +325,14 @@ router.post('/auth/logout', function (req, res) {
 router.use(requireApiAuth);
 
 router.get('/bootstrap', asyncHandler(async function (req, res) {
-    const [activeBillsRaw, usersRaw, billsRaw, tablesRaw, emailsRaw, apisRaw] = await Promise.all([
+    const [activeBillsRaw, usersRaw, billsRaw, tablesRaw, emailsRaw, apisRaw, availablePdfFiles] = await Promise.all([
         db.ActiveBill.find({}).lean(),
         db.User.find({}).lean(),
         db.Bill.find({}).lean(),
         db.Table.find({}).lean(),
         db.Email.find({}).lean(),
         db.API.find({}).lean(),
+        listAvailablePdfFilesAsync(),
     ]);
 
     const configuredBillsByName = new Map();
@@ -318,13 +340,21 @@ router.get('/bootstrap', asyncHandler(async function (req, res) {
         if (b?.name) configuredBillsByName.set(b.name.toLowerCase(), b);
     }
 
+    const availablePdfSet = new Set(availablePdfFiles.map(f => f.filename));
     const prevValueMap = buildPreviousValueLookup(activeBillsRaw);
-    const activeBills = activeBillsRaw.map(b => serializeActiveBill(b, prevValueMap, configuredBillsByName));
+    const activeBills = activeBillsRaw.map(b => serializeActiveBill(b, prevValueMap, configuredBillsByName, availablePdfSet));
 
-    const assignedUserIds = new Set([
-        ...billsRaw.flatMap(b => b.users || []).filter(Boolean).map(u => String(u._id || u)),
-        ...activeBillsRaw.flatMap(b => b.users || []).filter(Boolean).map(u => String(u._id || u)),
-    ]);
+    const assignedUserIds = new Set();
+    for (const b of billsRaw) {
+        for (const u of b.users || []) {
+            if (u) assignedUserIds.add(String(u._id || u));
+        }
+    }
+    for (const b of activeBillsRaw) {
+        for (const u of b.users || []) {
+            if (u) assignedUserIds.add(String(u._id || u));
+        }
+    }
 
     const users = usersRaw
         .map(u => ({
@@ -355,10 +385,14 @@ router.get('/bootstrap', asyncHandler(async function (req, res) {
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
 
-    const sortedByUpdated = [...activeBillsRaw].sort(
-        (a, b) => (new Date(b.updated_at || 0).getTime()) - (new Date(a.updated_at || 0).getTime())
-    );
-    const lastUpdate = sortedByUpdated[0]?.updated_at ? new Date(sortedByUpdated[0].updated_at).toISOString() : null;
+    let maxUpdatedMs = 0;
+    for (const b of activeBillsRaw) {
+        if (b.updated_at) {
+            const ms = b.updated_at instanceof Date ? b.updated_at.getTime() : new Date(b.updated_at).getTime();
+            if (ms > maxUpdatedMs) maxUpdatedMs = ms;
+        }
+    }
+    const lastUpdate = maxUpdatedMs > 0 ? new Date(maxUpdatedMs).toISOString() : null;
 
     res.json({
         session: req.apiContext,
@@ -369,7 +403,7 @@ router.get('/bootstrap', asyncHandler(async function (req, res) {
             tables: tablesRaw.map(t => ({ ...t, _id: String(t._id) })).sort((a, b) => (a.name || '').localeCompare(b.name || '')),
             emails: emailsRaw.map(e => ({ ...e, _id: String(e._id) })).sort((a, b) => (a.address || '').localeCompare(b.address || '')),
             apis: apisRaw.map(a => ({ ...a, _id: String(a._id) })).sort((a, b) => (a.name || '').localeCompare(b.name || '')),
-            availablePdfs: req.apiContext.isAdmin ? listAvailablePdfFiles() : [],
+            availablePdfs: req.apiContext.isAdmin ? availablePdfFiles : [],
         },
         enums: {
             periodFilter: PeriodFilterEnum,
@@ -423,7 +457,7 @@ router.post('/active-bills', requireApiAdmin, asyncHandler(async function (req, 
     });
 
     const saved = await doc.save();
-    res.status(201).json({ activeBill: serializeActiveBill(saved) });
+    res.status(201).json({ activeBill: await serializeSingleActiveBill(saved) });
 }));
 
 router.patch('/active-bills/:id', requireApiAdmin, asyncHandler(async function (req, res) {
@@ -480,7 +514,7 @@ router.patch('/active-bills/:id', requireApiAdmin, asyncHandler(async function (
     }
 
     const updated = await db.ActiveBill.findOneAndUpdate({ _id: id }, { $set: updates }, { new: true });
-    res.json({ activeBill: serializeActiveBill(updated || { ...existing, ...updates, _id: id }) });
+    res.json({ activeBill: await serializeSingleActiveBill(updated || { ...existing, ...updates, _id: id }) });
 }));
 
 router.post('/active-bills/:id/toggle-paid', requireApiAdmin, asyncHandler(async function (req, res) {
@@ -511,7 +545,7 @@ router.post('/active-bills/:id/toggle-paid', requireApiAdmin, asyncHandler(async
         };
 
     const updated = await db.ActiveBill.findOneAndUpdate({ _id: id }, { $set: updates }, { new: true });
-    res.json({ activeBill: serializeActiveBill(updated || { ...existing, ...updates, _id: id }) });
+    res.json({ activeBill: await serializeSingleActiveBill(updated || { ...existing, ...updates, _id: id }) });
 }));
 
 router.post('/active-bills/pay-batch', requireApiAdmin, asyncHandler(async function (req, res) {
@@ -521,9 +555,8 @@ router.post('/active-bills/pay-batch', requireApiAdmin, asyncHandler(async funct
     }
 
     const now = new Date();
-    const updatedBills = [];
-    for (const id of ids) {
-        const updated = await db.ActiveBill.findOneAndUpdate(
+    const results = await Promise.all(ids.map((id) =>
+        db.ActiveBill.findOneAndUpdate(
             { _id: id },
             {
                 $set: {
@@ -534,9 +567,14 @@ router.post('/active-bills/pay-batch', requireApiAdmin, asyncHandler(async funct
                 },
             },
             { new: true }
-        );
-        if (updated) updatedBills.push(serializeActiveBill(updated));
-    }
+        )
+    ));
+    const updatedDocs = results.filter(Boolean);
+    const hasAnyAttachment = updatedDocs.some(doc => Boolean(doc.attachmentFilename));
+    const availablePdfSet = hasAnyAttachment
+        ? new Set((await listAvailablePdfFilesAsync()).map(f => f.filename))
+        : null;
+    const updatedBills = updatedDocs.map(updated => serializeActiveBill(updated, new Map(), new Map(), availablePdfSet));
 
     res.json({ updatedCount: updatedBills.length, activeBills: updatedBills });
 }));
@@ -560,7 +598,7 @@ router.get('/active-bills/:id/pdf', asyncHandler(async function (req, res) {
         return res.status(404).json({ error: 'Nenhum PDF anexado a esta fatura.' });
     }
 
-    const filePath = findPdfFilePath(bill.attachmentFilename);
+    const filePath = await findPdfFilePathAsync(bill.attachmentFilename);
     if (!filePath) {
         return res.status(404).json({ error: 'Arquivo PDF não encontrado no servidor.' });
     }
@@ -607,8 +645,8 @@ router.post('/active-bills/:id/pdf', requireApiAdmin, asyncHandler(async functio
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_+|_+$/g, '') || 'fatura';
     const filename = `${slug}_${Date.now()}.pdf`;
-    const targetDir = getWritableDownloadsDir();
-    fs.writeFileSync(path.join(targetDir, filename), uploaded.data);
+    const targetDir = await getWritableDownloadsDirAsync();
+    await fs.promises.writeFile(path.join(targetDir, filename), uploaded.data);
 
     const updated = await db.ActiveBill.findOneAndUpdate(
         { _id: id },
@@ -617,7 +655,7 @@ router.post('/active-bills/:id/pdf', requireApiAdmin, asyncHandler(async functio
     );
 
     res.status(201).json({
-        activeBill: serializeActiveBill(updated || { ...bill, attachmentFilename: filename }),
+        activeBill: serializeActiveBill(updated || { ...bill, attachmentFilename: filename }, new Map(), new Map(), new Set([filename])),
         filename,
     });
 }));
@@ -627,7 +665,7 @@ router.post('/active-bills/:id/pdf', requireApiAdmin, asyncHandler(async functio
 // ---------------------------------------------------------------------------
 
 router.post('/sync', requireApiAdmin, asyncHandler(async function (req, res) {
-    const bills = await db.Bill.find({ status: { $ne: 'INACTIVE' } });
+    const bills = await db.Bill.find({ status: { $ne: 'INACTIVE' } }).lean();
     const activeBillsToRun = Array.isArray(bills) ? bills.filter(b => !b.status || b.status === 'ACTIVE') : [];
     const periodsParam = req.body?.periods ? JSON.stringify(req.body.periods) : req.query.periods;
     const result = await billProcessing.processBills(activeBillsToRun, periodsParam);
@@ -650,7 +688,7 @@ router.get('/sync/stream', requireApiAdmin, asyncHandler(async function (req, re
     };
 
     try {
-        const allBills = await db.Bill.find({});
+        const allBills = await db.Bill.find({}).lean();
         const activeBillsToRun = (Array.isArray(allBills) ? allBills : []).filter(b => !b.status || b.status === 'ACTIVE');
         const result = await billProcessing.processBills(activeBillsToRun, req.query.periods, (event) => {
             sendEvent(event);
