@@ -99,8 +99,11 @@ export const WalletView: React.FC<WalletViewProps> = ({
     }
 
     return Array.from(map.values()).sort((a, b) => {
-      if (a.key === curParsed.key) return -1;
-      if (b.key === curParsed.key) return 1;
+      const aIsCurrentOrFuture = a.key >= curParsed.key;
+      const bIsCurrentOrFuture = b.key >= curParsed.key;
+      if (aIsCurrentOrFuture && bIsCurrentOrFuture) return a.key - b.key;
+      if (aIsCurrentOrFuture) return -1;
+      if (bIsCurrentOrFuture) return 1;
       return b.key - a.key;
     });
   }, [activeBills, scopeUserId]);
