@@ -21,8 +21,12 @@ if [ -z "$browser_path" ] || [ ! -x "$browser_path" ]; then
     bunx puppeteer browsers install chrome
 fi
 
-if [ ! -f "dist/client/index.html" ]; then
+client_hash_file="dist/client/.build-hash"
+current_client_hash=$(find client vite.config.js package.json -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | awk '{print $1}')
+
+if [ ! -f "dist/client/index.html" ] || [ ! -f "$client_hash_file" ] || [ "$(cat "$client_hash_file")" != "$current_client_hash" ]; then
     bun run build:client
+    printf '%s\n' "$current_client_hash" > "$client_hash_file"
 fi
 
 exec "$@"
