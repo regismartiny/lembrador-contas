@@ -2,6 +2,8 @@ import { describe, test, expect } from 'bun:test';
 
 // db.js and logger.js are mocked globally via src/__tests__/setup.js (bunfig.toml preload)
 import billProcessing from '../util/billProcessing.js';
+import { deduplicateActiveBills, migrateActiveBillIndexes } from '../util/activeBillDeduplication.js';
+import db from '../db.js';
 import { mockData } from './setup.js';
 
 // ---------------------------------------------------------------------------
@@ -152,6 +154,7 @@ describe('processBills', () => {
             _id: 'paid-bill-1',
             name: 'Internet',
             dueDate,
+            referencePeriod: '03/2026',
             value: 100,
             status: 'PAID',
             updated_at: oldUpdatedAt,
@@ -231,6 +234,125 @@ describe('processBills', () => {
         const [r1, r2] = await Promise.all([p1, p2]);
         expect(r1.skipped).toBe(false);
         expect(r2.skipped).toBe(true);
+    });
+
+    test('updates existing activeBill in place without duplicating when dueDate changes for same referencePeriod', async () => {
+        mockData.tables.length = 0;
+        mockData.activeBills.length = 0;
+        // Legacy record created with +1 month shifted dueDate (03/12) for Nov/26 (11/2026)
+        mockData.activeBills.push({
+            _id: 'legacy-tv-bill',
+            name: 'TV - TCL 65C6K - Magalu (1/1)',
+            dueDate: new Date(2026, 11, 3), // 03/12/2026 (buggy legacy date)
+            referencePeriod: '11/2026',
+            value: 300,
+            status: 'PAID',
+            updated_at: new Date(2026, 10, 1),
+        });
+        mockData.tables.push({
+            _id: 'table-tv',
+            data: [{ period: { month: 11, year: 2026 }, value: 300 }],
+        });
+
+        const bills = [{
+            name: 'TV - TCL 65C6K - Magalu',
+            valueSourceType: 'TABLE',
+            valueSourceId: 'table-tv',
+            dueDay: 3,
+            type: 'PURCHASE',
+            users: [],
+            icon: null,
+            paymentType: 'PIX',
+        }];
+
+        await billProcessing.processBills(bills, JSON.stringify([{ month: 10, year: 2026 }]));
+
+        expect(mockData.activeBills).toHaveLength(1);
+        expect(mockData.activeBills[0]._id).toBe('legacy-tv-bill');
+        expect(mockData.activeBills[0].dueDate.getFullYear()).toBe(2026);
+        expect(mockData.activeBills[0].dueDate.getMonth()).toBe(10); // November (03/11)
+        expect(mockData.activeBills[0].dueDate.getDate()).toBe(3);
+        expect(mockData.activeBills[0].status).toBe('PAID');
+
+        mockData.tables.length = 0;
+        mockData.activeBills.length = 0;
+    });
+});
+
+describe('deduplicateActiveBills', () => {
+    test('merges duplicate (name, referencePeriod) records, keeps dueDate matching referencePeriod and preserves PAID status', async () => {
+        mockData.activeBills.length = 0;
+        const paidAt = new Date(2026, 10, 5);
+        mockData.activeBills.push(
+            {
+                _id: 'legacy-dup',
+                name: 'TV - TCL 65C6K - Magalu (6/12)',
+                referencePeriod: '11/2026',
+                dueDate: new Date(2026, 11, 3), // 03/12 (legacy shifted)
+                value: 299.9,
+                status: 'PAID',
+                paidAt,
+                paidBy: 'Regis',
+                notes: 'Pago via PIX',
+                users: ['u1'],
+                updated_at: new Date(2026, 10, 5),
+            },
+            {
+                _id: 'new-dup',
+                name: 'TV - TCL 65C6K - Magalu (6/12)',
+                referencePeriod: '11/2026',
+                dueDate: new Date(2026, 10, 3), // 03/11 (correct for 11/2026)
+                value: 299.9,
+                status: 'UNPAID',
+                company: 'Magalu',
+                users: ['u1'],
+                updated_at: new Date(2026, 10, 27),
+            },
+            {
+                _id: 'other-month',
+                name: 'TV - TCL 65C6K - Magalu (7/12)',
+                referencePeriod: '12/2026',
+                dueDate: new Date(2026, 11, 3),
+                value: 299.9,
+                status: 'UNPAID',
+                users: ['u1'],
+                updated_at: new Date(2026, 10, 27),
+            }
+        );
+
+        const result = await deduplicateActiveBills(db.ActiveBill);
+        expect(result.mergedGroups).toBe(1);
+        expect(result.removedCount).toBe(1);
+        expect(mockData.activeBills).toHaveLength(2);
+
+        const novBill = mockData.activeBills.find(b => b.referencePeriod === '11/2026');
+        expect(novBill).toBeDefined();
+        expect(novBill.status).toBe('PAID');
+        expect(novBill.paidBy).toBe('Regis');
+        expect(novBill.paidAt).toEqual(paidAt);
+        expect(novBill.notes).toBe('Pago via PIX');
+        expect(novBill.company).toBe('Magalu');
+        expect(novBill.dueDate.getMonth()).toBe(10); // November (03/11)
+        expect(novBill.dueDate.getDate()).toBe(3);
+
+        mockData.activeBills.length = 0;
+    });
+
+    test('migrateActiveBillIndexes drops legacy index, deduplicates, and creates (name, referencePeriod) unique index', async () => {
+        const calls = [];
+        const fakeModel = {
+            find: () => ({ lean: () => Promise.resolve([]) }),
+            collection: {
+                dropIndex: async (name) => { calls.push(['dropIndex', name]); },
+                createIndex: async (spec, opts) => { calls.push(['createIndex', spec, opts]); },
+            },
+        };
+
+        await migrateActiveBillIndexes(fakeModel);
+        expect(calls).toEqual([
+            ['dropIndex', 'name_1_dueDate_1'],
+            ['createIndex', { name: 1, referencePeriod: 1 }, { unique: true }],
+        ]);
     });
 });
 

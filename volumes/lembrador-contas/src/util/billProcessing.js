@@ -1,6 +1,7 @@
 import db from '../db.js';
 import logger from './logger.js';
 import { validateExternalApiUrl } from './urlValidator.js';
+import { deduplicateActiveBills } from './activeBillDeduplication.js';
 
 let _processingLock = false;
 
@@ -48,6 +49,8 @@ async function processBills(bills, selectedPeriods, onProgress) {
         ]
         const activeBills = await runParallel(promises)
 
+        await deduplicateActiveBills(db.ActiveBill)
+
         for (const activeBill of activeBills) {
             const now = new Date();
             const setFields = {
@@ -68,7 +71,7 @@ async function processBills(bills, selectedPeriods, onProgress) {
             if (activeBill.barcode) setFields.barcode = activeBill.barcode;
 
             await db.ActiveBill.findOneAndUpdate(
-                { name: activeBill.name, dueDate: activeBill.dueDate },
+                { name: activeBill.name, referencePeriod: activeBill.referencePeriod },
                 {
                     $set: setFields,
                     $setOnInsert: {

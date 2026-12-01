@@ -115,7 +115,9 @@ mock.module('../db.js', () => {
         static findOneAndUpdate(query, update) {
             const existing = mockData.activeBills.find(x =>
                 (query?._id && x._id?.toString?.() === query._id.toString?.()) ||
-                (query?.name && x.name === query.name && (!query.dueDate || x.dueDate?.getTime?.() === query.dueDate?.getTime?.()))
+                (query?.name && x.name === query.name &&
+                    (!query.referencePeriod || x.referencePeriod === query.referencePeriod) &&
+                    (!query.dueDate || x.dueDate?.getTime?.() === query.dueDate?.getTime?.()))
             );
             const setFields = update?.$set || (update?.$setOnInsert ? {} : update || {});
             const insertFields = !existing ? (update?.$setOnInsert || {}) : {};
@@ -132,8 +134,24 @@ mock.module('../db.js', () => {
             }
             return makeQuery(null);
         }
-        static deleteMany()             { return makeQuery({ deletedCount: 0 }); }
-        static collection = makeMockCollection('activeBills', { createIndex: () => Promise.resolve() });
+        static deleteMany(query) {
+            if (query?._id?.$in && Array.isArray(query._id.$in)) {
+                const idSet = new Set(query._id.$in.map(id => String(id)));
+                let deletedCount = 0;
+                for (let i = mockData.activeBills.length - 1; i >= 0; i--) {
+                    if (idSet.has(String(mockData.activeBills[i]._id))) {
+                        mockData.activeBills.splice(i, 1);
+                        deletedCount++;
+                    }
+                }
+                return makeQuery({ deletedCount });
+            }
+            return makeQuery({ deletedCount: 0 });
+        }
+        static collection = makeMockCollection('activeBills', {
+            createIndex: () => Promise.resolve(),
+            dropIndex: () => Promise.resolve(),
+        });
     }
 
     class MockBill {
