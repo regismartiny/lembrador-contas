@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Wallet,
   Users,
@@ -56,6 +56,7 @@ export const App: React.FC = () => {
   );
   const [selectedPeriod, setSelectedPeriod] = useState<string>(() => currentRefPeriod());
   const [scopeUserId, setScopeUserId] = useState<string>('ALL');
+  const initializedScopeForUserRef = useRef<string | null>(null);
 
   // Interactive modals / drawers
   const [selectedBillId, setSelectedBillId] = useState<string | null>(null);
@@ -94,6 +95,8 @@ export const App: React.FC = () => {
       setSession(sess);
 
       if (!sess.authenticated) {
+        initializedScopeForUserRef.current = null;
+        setScopeUserId('ALL');
         setData(null);
         setLoading(false);
         return;
@@ -102,12 +105,30 @@ export const App: React.FC = () => {
       const payload = await apiFetch<BootstrapPayload>('/api/bootstrap');
       setData(payload);
 
+      const loggedInUserId = sess.user?._id || payload.session?.user?._id || null;
+      const scopeKey = loggedInUserId || '__ANON__';
+      const isInitialScopeLoad = initializedScopeForUserRef.current !== scopeKey;
+      const defaultScope =
+        loggedInUserId && payload.users.some(u => u._id === loggedInUserId)
+          ? loggedInUserId
+          : 'ALL';
+
+      if (isInitialScopeLoad) {
+        initializedScopeForUserRef.current = scopeKey;
+        setScopeUserId(defaultScope);
+      }
+
       // Pick best initial period if current month has no bills yet but another month does
-      if (payload.activeBills.length > 0) {
+      if (isInitialScopeLoad && payload.activeBills.length > 0) {
+        const scopedBills =
+          defaultScope !== 'ALL'
+            ? payload.activeBills.filter(b => b.users.includes(defaultScope))
+            : payload.activeBills;
+        const periodSource = scopedBills.length > 0 ? scopedBills : payload.activeBills;
         const cur = currentRefPeriod();
-        const hasCur = payload.activeBills.some(b => b.referencePeriod === cur);
+        const hasCur = periodSource.some(b => b.referencePeriod === cur);
         if (!hasCur) {
-          const sorted = [...payload.activeBills]
+          const sorted = [...periodSource]
             .filter(b => parseRefPeriod(b.referencePeriod))
             .sort(
               (a, b) =>

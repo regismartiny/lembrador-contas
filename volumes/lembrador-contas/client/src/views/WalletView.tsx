@@ -71,8 +71,8 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
   const usersById = useMemo(() => new Map(users.map(u => [u._id, u])), [users]);
   const activeResidents = useMemo(
-    () => users.filter(u => u.status === 'ACTIVE' || u.hasAssignedBills),
-    [users]
+    () => users.filter(u => u.status === 'ACTIVE' || u.hasAssignedBills || u._id === scopeUserId),
+    [users, scopeUserId]
   );
 
   // Build ordered list of available periods (plus current month if none)
