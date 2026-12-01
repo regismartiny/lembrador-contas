@@ -1,6 +1,5 @@
 import mongoose from 'mongoose'
 import logger from './util/logger.js'
-import { migrateActiveBillIndexes } from './util/activeBillDeduplication.js'
 
 import { User } from './models/User.js'
 import { ActiveBill } from './models/ActiveBill.js'
@@ -46,7 +45,6 @@ export async function connectDB() {
     try {
         await mongoose.connect(dbUrl, options)
         logger.info({ database: DB_NAME }, 'MongoDB connected')
-        await migrateActiveBillIndexes(ActiveBill)
     } catch (err) {
         if (err.message && err.message.includes('ECONNREFUSED')) {
             logger.error({ err }, 'Could not connect to MongoDB; verify that the database is running')

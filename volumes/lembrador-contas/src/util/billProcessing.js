@@ -1,7 +1,6 @@
 import db from '../db.js';
 import logger from './logger.js';
 import { validateExternalApiUrl } from './urlValidator.js';
-import { deduplicateActiveBills } from './activeBillDeduplication.js';
 
 let _processingLock = false;
 
@@ -48,8 +47,6 @@ async function processBills(bills, selectedPeriods, onProgress) {
             }),
         ]
         const activeBills = await runParallel(promises)
-
-        await deduplicateActiveBills(db.ActiveBill)
 
         for (const activeBill of activeBills) {
             const now = new Date();

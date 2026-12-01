@@ -32,5 +32,6 @@ activeBillSchema.pre('save', function (next) {
 })
 
 const ActiveBill = mongoose.model('activebillcollection', activeBillSchema, 'activebillcollection')
+ActiveBill.collection.createIndex( { name: 1, referencePeriod: 1 }, { unique: true } )
 
 export { ActiveBill }
