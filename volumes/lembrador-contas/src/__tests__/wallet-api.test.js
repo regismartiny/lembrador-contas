@@ -239,4 +239,23 @@ describe('Household Wallet API v1 & SPA', () => {
         expect(extractPaymentCodesFromPDF(pdfData).pixCode).toBe(samplePix);
         expect(extractPaymentCodesFromHTML(`<div>${samplePix}</div>`).pixCode).toBe(samplePix);
     });
+
+    test('POST /api/emails normalizes CPF and matrícula digits for CORSAN_EMAIL connector', async () => {
+        const res = await fetch(`${baseUrl}/api/emails`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                address: 'naoresponda@corsan.com.br',
+                subject: 'Código de verificação',
+                dataParser: 'CORSAN_EMAIL',
+                cpf: '123.456.789-01',
+                matricula: '654.321',
+            }),
+        });
+        expect(res.status).toBe(201);
+        const body = await res.json();
+        expect(body.email.cpf).toBe('12345678901');
+        expect(body.email.matricula).toBe('654321');
+        expect(body.email.dataParser).toBe('CORSAN_EMAIL');
+    });
 });

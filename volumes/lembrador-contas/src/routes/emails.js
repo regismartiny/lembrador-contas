@@ -38,8 +38,10 @@ router.post('/add', requireAdmin, validateBody({
     const address = req.body.address
     const subject = req.body.subject
     const dataParser = req.body.dataParser
+    const cpf = String(req.body.cpf || '').replace(/\D/g, '')
+    const matricula = String(req.body.matricula || '').replace(/\D/g, '')
 
-    const email = new db.Email({ address, subject, dataParser })
+    const email = new db.Email({ address, subject, dataParser, cpf, matricula })
     await email.save()
     logger.info("Email saved")
     res.redirect("/emails/list")
@@ -65,8 +67,10 @@ router.post('/update', requireAdmin, validateBody({
     const subject = req.body.subject
     const dataParser = req.body.dataParser
     const status = req.body.status
+    const cpf = String(req.body.cpf || '').replace(/\D/g, '')
+    const matricula = String(req.body.matricula || '').replace(/\D/g, '')
 
-    await db.Email.findOneAndUpdate({ _id: emailId }, { $set: { address, subject, dataParser, status } }, { new: true })
+    await db.Email.findOneAndUpdate({ _id: emailId }, { $set: { address, subject, dataParser, cpf, matricula, status } }, { new: true })
     logger.info("Email updated")
     res.redirect("/emails/list")
 }));
@@ -121,10 +125,17 @@ router.get('/test/:id', requireAdmin, validateObjectId('id'), asyncHandler(async
     }
     let values = [];
     const parserName = db.DataParserEnum[email.dataParser];
-    const message = await emailUtils.getLastMessage(email.address, email.subject);
     const parser = await import(`../parser/${parserName}.js`);
-    const info = await parser.parseEmailData(message);
-    if (info) values.push(info);
+    if (typeof parser.testConnector === 'function') {
+        const result = await parser.testConnector(email);
+        if (result?.parsed) {
+            values = Array.isArray(result.parsed) ? result.parsed : [result.parsed];
+        }
+    } else {
+        const message = await emailUtils.getLastMessage(email.address, email.subject);
+        const info = await parser.parseEmailData(message);
+        if (info) values.push(info);
+    }
     
     res.render('email/emailValue', { template, title: 'Teste de Email', nome: email.address, valor: JSON.stringify(values) });
 }));

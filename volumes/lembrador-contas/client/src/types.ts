@@ -91,6 +91,8 @@ export interface EmailSource {
   address: string;
   subject: string;
   dataParser: string;
+  cpf?: string;
+  matricula?: string;
   status: EntityStatus;
 }
 

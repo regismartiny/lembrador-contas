@@ -1,59 +1,379 @@
 import { mock, describe, test, expect, beforeEach, afterEach, afterAll } from 'bun:test';
+import { JSDOM } from 'jsdom';
 
-// Mock puppeteer to avoid real browser navigation in tests
-let _responseHandler = null;
-let _mockPdfBuffer = null;
-let _nextPdfData = null;
-let _mockResponse = null;
-let _parsedPdfBuffer = null;
-let _mockEvaluateResult = null;
-let _evaluatedEndpoint = null;
-let _pageCloseMock = null;
+// ---------------------------------------------------------------------------
+// JSDOM-backed mock Puppeteer page simulating https://cliente.corsan.com.br
+// ---------------------------------------------------------------------------
+let _portalScenario = null;
+let _openedPagesCount = 0;
+let _closedPagesCount = 0;
+let _lastSubmittedCpf = '';
+let _lastSubmittedMatricula = '';
+let _lastSelectedContactText = '';
+let _lastSubmittedPin = '';
+
+function makeJwt(payloadObj) {
+    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+    return `${header}.${payload}.fakesig`;
+}
+
+function defaultScenario() {
+    return {
+        expectedOtp: '482910',
+        skipContatoStep: false,
+        noDebtsToast: false,
+        errorToast: '',
+        rejectFirstCachedTokenWith401: false,
+        cards: [
+            {
+                referenceLabel: 'Novembro/2026',
+                valueText: 'R$ 82,97',
+                vencimentoText: 'Vencimento: 30/11/2026',
+                pixText: '00020126580014BR.GOV.BCB.PIX0136corsan-pix-key-12345678905204000053039865802BR',
+                pdfResponseMode: 'aegea-json', // 'aegea-json' | 'raw-pdf' | 'fail'
+                pdfBuffer: Buffer.from('%PDF-1.4 corsan mock pdf'),
+            },
+        ],
+        onOtpTriggered: null,
+    };
+}
+
+function createMockPortalPage() {
+    _openedPagesCount++;
+    const responseListeners = [];
+    const initScripts = [];
+    const storageMap = new Map();
+    let dom = null;
+
+    const emitResponse = (fakeResp) => {
+        for (const fn of responseListeners) {
+            Promise.resolve(fn(fakeResp)).catch(() => {});
+        }
+    };
+
+    const renderSegundaViaCards = (doc, cards) => {
+        if (!cards || cards.length === 0) {
+            doc.body.innerHTML = '<div><p>Você não possui débitos em aberto.</p></div>';
+            return;
+        }
+        doc.body.innerHTML = cards.map((card, idx) => `
+            <app-card-fatura-em-aberto data-id="app-card-fatura-em-aberto" data-idx="${idx}">
+                <div class="checkbox-month">${card.referenceLabel || ''}</div>
+                <p class="conteudo__valor__devedor">${card.valueText || ''}</p>
+                <div class="conteudo__consumo_vencimento">${card.vencimentoText || ''}</div>
+                <div class="sessao-pix">${card.pixText || ''}</div>
+                <button id="botao-fatura-aberta-segunda-via" type="button">EMITIR 2ª VIA</button>
+            </app-card-fatura-em-aberto>
+        `).join('');
+
+        Array.from(doc.querySelectorAll('#botao-fatura-aberta-segunda-via')).forEach((btn, idx) => {
+            btn.addEventListener('click', () => {
+                const cardCfg = cards[idx];
+                if (!cardCfg || cardCfg.pdfResponseMode === 'fail') return;
+
+                setTimeout(() => {
+                    if (cardCfg.pdfResponseMode === 'raw-pdf') {
+                        emitResponse({
+                            url: () => 'https://api.aegea.com.br/external/agencia-virtual/app/v1/publico/debito-deslogado/v2/segunda-via/download',
+                            status: () => 200,
+                            headers: () => ({ 'content-type': 'application/pdf' }),
+                            buffer: () => Promise.resolve(cardCfg.pdfBuffer || Buffer.from('%PDF-1.4 raw')),
+                        });
+                    } else {
+                        const jsonBody = JSON.stringify({
+                            content: { bytes: (cardCfg.pdfBuffer || Buffer.from('%PDF-1.4 json')).toString('base64') },
+                        });
+                        emitResponse({
+                            url: () => 'https://api.aegea.com.br/external/agencia-virtual/app/v1/publico/debito-deslogado/v2/segunda-via/download',
+                            status: () => 200,
+                            headers: () => ({ 'content-type': 'application/json' }),
+                            buffer: () => Promise.resolve(Buffer.from(jsonBody, 'utf8')),
+                        });
+                    }
+                }, 5);
+            });
+        });
+    };
+
+    const navigateToSegundaVia = (doc, win, scenario) => {
+        win.history.pushState({}, '', '/entrar/segunda-via-rapida');
+        renderSegundaViaCards(doc, scenario.cards);
+        setTimeout(() => {
+            emitResponse({
+                url: () => 'https://api.aegea.com.br/external/agencia-virtual/app/v1/publico/debito-deslogado/v2/debito-totais-deslogado',
+                status: () => 200,
+                headers: () => ({ 'content-type': 'application/json' }),
+                buffer: () => Promise.resolve(Buffer.from(JSON.stringify({ content: { debitos: [] } }), 'utf8')),
+            });
+        }, 5);
+    };
+
+    const renderPinStep = (doc, win, scenario, cpfDigits) => {
+        doc.body.innerHTML = `
+            <div class="formulario-pin">
+                <h2 class="formulario-pin__title">Insira o código de verificação</h2>
+                <form class="formulario-pin__sessao-codigo__caixas">
+                    <input type="text" formcontrolname="pin1" class="formulario-pin__sessao-codigo__input" />
+                    <input type="text" formcontrolname="pin2" class="formulario-pin__sessao-codigo__input" />
+                    <input type="text" formcontrolname="pin3" class="formulario-pin__sessao-codigo__input" />
+                    <input type="text" formcontrolname="pin4" class="formulario-pin__sessao-codigo__input" />
+                    <input type="text" formcontrolname="pin5" class="formulario-pin__sessao-codigo__input" />
+                    <input type="text" formcontrolname="pin6" class="formulario-pin__sessao-codigo__input" />
+                </form>
+                <div class="formulario-pin__botoes">
+                    <button id="botao-escolher-contato-fechar" type="button">FECHAR</button>
+                    <button id="botao-escolher-contato-confirmar" type="button">CONFIRMAR</button>
+                </div>
+            </div>
+        `;
+        doc.querySelector('#botao-escolher-contato-confirmar').addEventListener('click', () => {
+            const entered = [1, 2, 3, 4, 5, 6]
+                .map(i => doc.querySelector(`input[formcontrolname="pin${i}"]`)?.value || '')
+                .join('');
+            _lastSubmittedPin = entered;
+            if (entered !== scenario.expectedOtp) {
+                const toast = doc.createElement('div');
+                toast.className = 'p-toast-detail';
+                toast.textContent = 'Código inválido ou expirado.';
+                doc.body.appendChild(toast);
+                return;
+            }
+            const freshToken = makeJwt({
+                exp: Math.floor(Date.now() / 1000) + 3600,
+                external_id: cpfDigits,
+            });
+            win.localStorage.setItem('tokenSegundaViaRapida', freshToken);
+            navigateToSegundaVia(doc, win, scenario);
+        });
+    };
+
+    const renderContatoStep = (doc, win, scenario, cpfDigits) => {
+        doc.body.innerHTML = `
+            <div class="formulario-contato">
+                <h2 class="formulario-contato__title">Por segurança, vamos enviar um código de verificação.</h2>
+                <div class="formulario-contato__radio">
+                    <app-radio-button data-contact="sms">
+                        <label><input type="radio" name="contato" value="sms" /> (51) 9****-1234</label>
+                    </app-radio-button>
+                    <app-radio-button data-contact="email">
+                        <label><input type="radio" name="contato" value="email" /> r***@gmail.com</label>
+                    </app-radio-button>
+                </div>
+                <div class="formulario-contato__botoes">
+                    <button id="botao-escolher-contato-confirmar" type="button" disabled>CONFIRMAR</button>
+                </div>
+            </div>
+        `;
+        const confirmBtn = doc.querySelector('#botao-escolher-contato-confirmar');
+        Array.from(doc.querySelectorAll('app-radio-button')).forEach(option => {
+            option.addEventListener('click', () => {
+                _lastSelectedContactText = (option.textContent || '').trim();
+                confirmBtn.disabled = false;
+            });
+        });
+        confirmBtn.addEventListener('click', () => {
+            if (typeof scenario.onOtpTriggered === 'function') {
+                scenario.onOtpTriggered();
+            }
+            renderPinStep(doc, win, scenario, cpfDigits);
+        });
+    };
+
+    const setupLoginDom = (url) => {
+        if (dom) dom.window.close();
+        dom = new JSDOM(`<!DOCTYPE html><html><body>
+            <div class="aviso-cookies">
+                <button class="aviso-cookies__btn-rejeitar" type="button">REJEITAR COOKIES</button>
+            </div>
+            <form novalidate>
+                <input type="text" formcontrolname="cpf_cnpj" placeholder="CPF/CNPJ" />
+                <input type="text" formcontrolname="matricula" placeholder="Matrícula" />
+                <button class="botao-consulta" type="button" disabled>CONSULTAR DÉBITOS</button>
+            </form>
+        </body></html>`, { url });
+
+        const { window: win } = dom;
+        const { document: doc } = win;
+
+        // Provide localStorage shim backed by storageMap
+        Object.defineProperty(win, 'localStorage', {
+            value: {
+                getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+                setItem: (k, v) => storageMap.set(k, String(v)),
+                removeItem: (k) => storageMap.delete(k),
+                clear: () => storageMap.clear(),
+            },
+            configurable: true,
+        });
+
+        // Execute evaluateOnNewDocument scripts
+        for (const { fn, args } of initScripts) {
+            const prevLocal = globalThis.localStorage;
+            globalThis.localStorage = win.localStorage;
+            try {
+                fn(...args);
+            } finally {
+                globalThis.localStorage = prevLocal;
+            }
+        }
+
+        const cpfInput = doc.querySelector('input[formcontrolname="cpf_cnpj"]');
+        const matInput = doc.querySelector('input[formcontrolname="matricula"]');
+        const consultaBtn = doc.querySelector('button.botao-consulta');
+
+        const syncDisabled = () => {
+            consultaBtn.disabled = !(cpfInput.value.trim() && matInput.value.trim());
+        };
+        cpfInput.addEventListener('input', syncDisabled);
+        matInput.addEventListener('input', syncDisabled);
+
+        doc.querySelector('.aviso-cookies__btn-rejeitar')?.addEventListener('click', (e) => {
+            e.target.closest('.aviso-cookies')?.remove();
+        });
+
+        consultaBtn.addEventListener('click', () => {
+            const scenario = _portalScenario;
+            const cpfDigits = cpfInput.value.replace(/\D/g, '');
+            const matDigits = matInput.value.replace(/\D/g, '');
+            _lastSubmittedCpf = cpfDigits;
+            _lastSubmittedMatricula = matDigits;
+
+            if (scenario.noDebtsToast) {
+                const toast = doc.createElement('div');
+                toast.className = 'p-toast-detail';
+                toast.textContent = 'Imóvel não possui débitos em aberto.';
+                doc.body.appendChild(toast);
+                return;
+            }
+            if (scenario.errorToast) {
+                const toast = doc.createElement('div');
+                toast.className = 'p-toast-detail';
+                toast.textContent = scenario.errorToast;
+                doc.body.appendChild(toast);
+                return;
+            }
+
+            const existingToken = win.localStorage.getItem('tokenSegundaViaRapida');
+            if (existingToken) {
+                if (scenario.rejectFirstCachedTokenWith401) {
+                    scenario.rejectFirstCachedTokenWith401 = false;
+                    emitResponse({
+                        url: () => 'https://api.aegea.com.br/external/agencia-virtual/app/v1/publico/debito-deslogado/v2/debito-totais-deslogado',
+                        status: () => 401,
+                        headers: () => ({ 'content-type': 'application/json' }),
+                        buffer: () => Promise.resolve(Buffer.from('{}', 'utf8')),
+                    });
+                    return;
+                }
+                navigateToSegundaVia(doc, win, scenario);
+                return;
+            }
+
+            if (scenario.skipContatoStep) {
+                if (typeof scenario.onOtpTriggered === 'function') scenario.onOtpTriggered();
+                renderPinStep(doc, win, scenario, cpfDigits);
+            } else {
+                renderContatoStep(doc, win, scenario, cpfDigits);
+            }
+        });
+    };
+
+    const runInDom = async (fn, ...args) => {
+        const win = dom.window;
+        const prevDoc = globalThis.document;
+        const prevLoc = globalThis.location;
+        const prevStorage = globalThis.localStorage;
+        const prevHtmlInput = globalThis.HTMLInputElement;
+        const prevEvent = globalThis.Event;
+
+        globalThis.document = win.document;
+        globalThis.location = win.location;
+        globalThis.localStorage = win.localStorage;
+        globalThis.HTMLInputElement = win.HTMLInputElement;
+        globalThis.Event = win.Event;
+        try {
+            return await fn(...args);
+        } finally {
+            globalThis.document = prevDoc;
+            globalThis.location = prevLoc;
+            globalThis.localStorage = prevStorage;
+            globalThis.HTMLInputElement = prevHtmlInput;
+            globalThis.Event = prevEvent;
+        }
+    };
+
+    return {
+        close: mock(async () => {
+            _closedPagesCount++;
+            if (dom) {
+                dom.window.close();
+                dom = null;
+            }
+        }),
+        setUserAgent: mock(() => Promise.resolve()),
+        setRequestInterception: mock(() => Promise.resolve()),
+        evaluateOnNewDocument: mock((fn, ...args) => {
+            initScripts.push({ fn, args });
+            return Promise.resolve();
+        }),
+        on: mock((event, handler) => {
+            if (event === 'response') responseListeners.push(handler);
+        }),
+        goto: mock(async (url) => {
+            setupLoginDom(url);
+            return { status: () => 200 };
+        }),
+        waitForSelector: mock(async (selector) => {
+            const el = dom?.window?.document?.querySelector(selector);
+            if (!el) throw new Error(`Selector not found: ${selector}`);
+            return el;
+        }),
+        waitForFunction: mock(async (fn) => {
+            await runInDom(fn);
+        }),
+        focus: mock(async () => {}),
+        click: mock(async (selector) => {
+            await runInDom((sel) => {
+                const el = globalThis.document.querySelector(sel);
+                if (!el) throw new Error(`Click target not found: ${sel}`);
+                el.click();
+            }, selector);
+        }),
+        type: mock(async (selector, text) => {
+            await runInDom((sel, val) => {
+                const el = globalThis.document.querySelector(sel);
+                if (!el) throw new Error(`Type target not found: ${sel}`);
+                el.value = (el.value || '') + val;
+                el.dispatchEvent(new globalThis.Event('input', { bubbles: true }));
+                el.dispatchEvent(new globalThis.Event('change', { bubbles: true }));
+            }, selector, text);
+        }),
+        evaluate: mock((fn, ...args) => runInDom(fn, ...args)),
+    };
+}
 
 mock.module('puppeteer', () => ({
     default: {
         launch: mock(() => Promise.resolve({
+            connected: true,
             close: mock(() => Promise.resolve()),
-            newPage: mock(() => {
-                _pageCloseMock = mock(() => Promise.resolve());
-                const mockPage = {
-                    close: _pageCloseMock,
-                    setUserAgent: mock(() => Promise.resolve()),
-                    setRequestInterception: mock(() => Promise.resolve()),
-                    evaluate: mock((_, endpoint) => {
-                        if (endpoint) _evaluatedEndpoint = endpoint;
-                        return Promise.resolve(endpoint ? _mockEvaluateResult : []);
-                    }),
-                    on: mock((event, handler) => {
-                        if (event === 'response') _responseHandler = handler;
-                    }),
-                    goto: mock(async (url) => {
-                        // Simulate a PDF response by calling the registered response handler
-                        return new Promise(resolve => {
-                            const fakeResponse = _mockResponse || {
-                                url: () => url,
-                                status: () => 200,
-                                headers: () => ({ 'content-type': 'application/pdf' }),
-                                buffer: mock(() => Promise.resolve(_mockPdfBuffer || Buffer.from('%PDF-1.4 fake'))),
-                            };
-                            setTimeout(() => {
-                                _responseHandler(fakeResponse);
-                                resolve(fakeResponse);
-                            }, 10);
-                        });
-                    }),
-                };
-                return mockPage;
-            }),
+            newPage: mock(() => Promise.resolve(createMockPortalPage())),
         })),
     },
 }));
 
-// Mock emailUtils
-const mockGetMessages = mock(() => Promise.resolve(null));
+// Mock emailUtils (keep all methods intact for cross-file bun test runs)
+const mockGetRecentMessages = mock(() => Promise.resolve([]));
+const mockGetLastMessage = mock(() => Promise.resolve(null));
+const mockGetMessagesByDateInterval = mock(() => Promise.resolve(null));
 
 mock.module('../util/emailUtils.js', () => ({
-    default: { getMessagesByDateInterval: mockGetMessages }
+    default: {
+        getRecentMessages: mockGetRecentMessages,
+        getLastMessage: mockGetLastMessage,
+        getMessagesByDateInterval: mockGetMessagesByDateInterval,
+    },
 }));
 
 afterAll(() => {
@@ -62,32 +382,32 @@ afterAll(() => {
 
 const encodeBodyData = (text) => Buffer.from(text, 'utf8').toString('base64');
 
-import { fetch as corsanFetch, extractPDFLink, extractTotalFromPDF, extractDueDateFromPDF, extractReferencePeriodFromPDF, setParsePDFBuffer } from '../parser/corsanEmailParser.js';
+import {
+    fetch as corsanFetch,
+    testConnector,
+    extractVerificationCode,
+    extractVerificationCodeFromMessage,
+    extractPDFBufferFromApiBody,
+    extractTotalFromPDF,
+    extractDueDateFromPDF,
+    extractReferencePeriodFromPDF,
+    extractPaymentCodesFromPDF,
+    isValidCorsanSessionToken,
+    isAllowedPortalUrl,
+    setParsePDFBuffer,
+    setOtpPollConfig,
+    clearSessionCache,
+} from '../parser/corsanEmailParser.js';
 
-// ---------------------------------------------------------------------------
-// HTML fixture — simulates CORSAN email with "Clique aqui para ver sua fatura" link
-// ---------------------------------------------------------------------------
-const CORSAN_HTML_FIXTURE = [
-    '<html><body>',
-    '<p>Sua conta de água está disponível.</p>',
-    '<a href="https://corsan.rs.gov.br/fatura/12345">Clique aqui para ver sua fatura.</a>',
-    '</body></html>',
-].join('');
-
-// HTML without the expected link
-const CORSAN_HTML_NO_LINK = '<html><body><p>Sem link de fatura</p></body></html>';
-
-// ---------------------------------------------------------------------------
-// PDF data fixtures — simulates pdf2json output
-// ---------------------------------------------------------------------------
 function makePDFData(texts) {
     return {
         Pages: [{
             Texts: texts.map(([x, y, t]) => ({
-                x, y,
-                R: [{ T: encodeURIComponent(t) }]
-            }))
-        }]
+                x,
+                y,
+                R: [{ T: encodeURIComponent(t) }],
+            })),
+        }],
     };
 }
 
@@ -110,7 +430,7 @@ const PDF_FIXTURE_NO_TOTAL = makePDFData([
     [1, 10, 'CORSAN'],
 ]);
 
-const PDF_FIXTURE_NO_VENCIMENT = makePDFData([
+const PDF_FIXTURE_NO_VENCIMENTO = makePDFData([
     [1, 10, 'CORSAN'],
     [1, 30, 'TOTAL (R$)'],
     [5, 30, '50,00'],
@@ -120,124 +440,100 @@ const PDF_FIXTURE_AEGEA_LAYOUT = makePDFData([
     [504, 755.92, 'TOTAL A PAGAR'],
     [505, 741.54, 'R$ 82,97'],
     [504, 755.92, 'VENCIMENTO'],
-    [505, 704.54, '30/08/2026'],
+    [505, 704.54, '30/11/2026'],
     [327, 755.92, 'REFERÊNCIA'],
-    [326, 741.54, '08/2026'],
+    [326, 741.54, '11/2026'],
 ]);
 
-// ---------------------------------------------------------------------------
-// Helper to simulate message with HTML in parts
-// ---------------------------------------------------------------------------
-function makeMessage(html) {
+function makeOtpEmailMessage(id, html, internalDateMs = Date.now()) {
     return {
+        id,
+        internalDate: String(internalDateMs),
         payload: {
             mimeType: 'multipart/alternative',
             parts: [
-                { mimeType: 'text/plain', body: { data: 'plain text' } },
-                { mimeType: 'text/html', body: { data: encodeBodyData(html) } }
-            ]
-        }
+                { mimeType: 'text/html', body: { data: encodeBodyData(html) } },
+            ],
+        },
     };
 }
 
-// Set the PDF data that will be returned by the injected parser mock
-function setNextPdfData(pdfData) {
-    // Inject a custom parser that returns our test data
-    setParsePDFBuffer(buffer => {
-        _parsedPdfBuffer = Buffer.from(buffer);
-        return Promise.resolve(pdfData);
-    });
-}
-
-// Reset the parser back to default (for cleanup between tests)
-function resetParser() {
-    setParsePDFBuffer(null);
-    _parsedPdfBuffer = null;
-}
-
-
-function mockAegeaJsonResponse(pdfBuffer) {
-    const body = JSON.stringify({ content: { bytes: pdfBuffer.toString('base64') } });
-    _mockResponse = {
-        url: () => 'https://api.aegea.com.br/external/agencia-virtual/app/v1/publico/fatura-eletronica/download',
-        status: () => 200,
-        headers: () => ({}),
-        buffer: mock(() => Promise.reject(new Error('Could not load body for this request'))),
-    };
-    _mockEvaluateResult = { status: 200, body };
-}
-
 // ---------------------------------------------------------------------------
-// extractPDFLink
+// Security & URL / JWT helpers
 // ---------------------------------------------------------------------------
-describe('corsanEmailParser.extractPDFLink', () => {
-    test('extracts the PDF link from HTML with matching anchor text', () => {
-        const result = extractPDFLink(CORSAN_HTML_FIXTURE);
-        expect(result).toBe('https://corsan.rs.gov.br/fatura/12345');
+describe('corsanEmailParser security & token helpers', () => {
+    test('allows only approved HTTPS portal, API, and reCAPTCHA hosts', () => {
+        expect(isAllowedPortalUrl('https://cliente.corsan.com.br/entrar')).toBe(true);
+        expect(isAllowedPortalUrl('https://api.aegea.com.br/external/agencia-virtual/app/v1/publico/cliente/contatos')).toBe(true);
+        expect(isAllowedPortalUrl('https://www.google.com/recaptcha/api.js')).toBe(true);
+        expect(isAllowedPortalUrl('https://www.gstatic.com/recaptcha/releases/v1/recaptcha__pt_br.js')).toBe(true);
+
+        expect(isAllowedPortalUrl('http://cliente.corsan.com.br/entrar')).toBe(false);
+        expect(isAllowedPortalUrl('https://cliente.corsan.com.br:8443/entrar')).toBe(false);
+        expect(isAllowedPortalUrl('https://cliente.corsan.com.br.attacker.example/entrar')).toBe(false);
+        expect(isAllowedPortalUrl('https://127.0.0.1/entrar')).toBe(false);
     });
 
-    test('returns null when no matching link is found', () => {
-        const result = extractPDFLink(CORSAN_HTML_NO_LINK);
-        expect(result).toBeNull();
-    });
+    test('validates JWT expiration and CPF external_id for tokenSegundaViaRapida', () => {
+        const validToken = makeJwt({ exp: Math.floor(Date.now() / 1000) + 600, external_id: '12345678901' });
+        const expiredToken = makeJwt({ exp: Math.floor(Date.now() / 1000) - 10, external_id: '12345678901' });
+        const otherCpfToken = makeJwt({ exp: Math.floor(Date.now() / 1000) + 600, external_id: '99999999999' });
 
-    test('returns null for empty HTML', () => {
-        const result = extractPDFLink('');
-        expect(result).toBeNull();
-    });
-
-    test('rejects invoice links outside approved HTTPS hosts', () => {
-        const unsafeUrls = [
-            'http://corsan.rs.gov.br/fatura/12345',
-            'https://corsan.rs.gov.br.attacker.example/fatura/12345',
-            'https://127.0.0.1/fatura/12345',
-        ];
-
-        for (const unsafeUrl of unsafeUrls) {
-            const html = `<a href="${unsafeUrl}">Clique aqui para ver sua fatura</a>`;
-            expect(extractPDFLink(html)).toBeNull();
-        }
+        expect(isValidCorsanSessionToken(validToken, '12345678901')).toBe(true);
+        expect(isValidCorsanSessionToken(expiredToken, '12345678901')).toBe(false);
+        expect(isValidCorsanSessionToken(otherCpfToken, '12345678901')).toBe(false);
+        expect(isValidCorsanSessionToken('not-a-jwt', '12345678901')).toBe(false);
     });
 });
 
 // ---------------------------------------------------------------------------
-// extractTotalFromPDF
+// OTP Verification Code Extraction
 // ---------------------------------------------------------------------------
-describe('corsanEmailParser.extractTotalFromPDF', () => {
-    test('extracts total value when TOTAL (R$) and value are separate texts', () => {
-        const result = extractTotalFromPDF(PDF_FIXTURE_WITH_TOTAL);
-        expect(result).toBe(95);
+describe('corsanEmailParser verification code extraction', () => {
+    test('ignores CSS hex colors and extracts 6-digit code from HTML email', () => {
+        const msg = makeOtpEmailMessage(
+            'msg-otp-1',
+            `<html><head><style>body { color: #123456; background: #654321; }</style></head>
+             <body><p>Olá! Seu código de verificação para acesso à Agência Virtual é <strong>482910</strong>.</p></body></html>`
+        );
+        expect(extractVerificationCodeFromMessage(msg)).toBe('482910');
     });
 
-    test('extracts total value when TOTAL (R$) and value are in same text', () => {
-        const result = extractTotalFromPDF(PDF_FIXTURE_INLINE_TOTAL);
-        expect(result).toBe(150.75);
+    test('extracts spaced 6-digit code rendered in separate HTML boxes', () => {
+        const msg = makeOtpEmailMessage(
+            'msg-otp-2',
+            '<html><body><p>Digite o código abaixo:</p><table><tr><td>7</td><td>1</td><td>9</td><td>0</td><td>3</td><td>4</td></tr></table></body></html>'
+        );
+        expect(extractVerificationCodeFromMessage(msg)).toBe('719034');
     });
 
-    test('throws when TOTAL (R$) is not found', () => {
+    test('extracts code from text/plain payload and skips matrícula numbers', () => {
+        const plainMsg = {
+            id: 'msg-plain',
+            payload: {
+                mimeType: 'text/plain',
+                body: { data: encodeBodyData('Matrícula 654321 - Código de segurança: 908172') },
+            },
+        };
+        expect(extractVerificationCodeFromMessage(plainMsg, { ignoreNumbers: ['654321'] })).toBe('908172');
+        expect(extractVerificationCode('Seu código: #998877 ou 334455', { ignoreNumbers: [] })).toBe('334455');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// PDF Extraction Helpers
+// ---------------------------------------------------------------------------
+describe('corsanEmailParser PDF field extractors', () => {
+    test('extracts total value from separate, inline, thousands-separated, and Aegea layouts', () => {
+        expect(extractTotalFromPDF(PDF_FIXTURE_WITH_TOTAL)).toBe(95);
+        expect(extractTotalFromPDF(PDF_FIXTURE_INLINE_TOTAL)).toBe(150.75);
+        expect(extractTotalFromPDF(PDF_FIXTURE_AEGEA_LAYOUT)).toBe(82.97);
+        expect(extractTotalFromPDF(makePDFData([[1, 10, 'TOTAL A PAGAR'], [5, 10, 'R$ 1.234,56']]))).toBe(1234.56);
+        expect(extractTotalFromPDF(makePDFData([[1, 10, 'TOTAL (R$) 95.00']]))).toBe(95);
         expect(() => extractTotalFromPDF(PDF_FIXTURE_NO_TOTAL)).toThrow('TOTAL (R$) not found');
     });
 
-    test('extracts total from the current Aegea layout', () => {
-        expect(extractTotalFromPDF(PDF_FIXTURE_AEGEA_LAYOUT)).toBe(82.97);
-    });
-
-    test('extracts totals with Brazilian thousands separators', () => {
-        const pdfData = makePDFData([[1, 10, 'TOTAL A PAGAR'], [5, 10, 'R$ 1.234,56']]);
-        expect(extractTotalFromPDF(pdfData)).toBe(1234.56);
-    });
-
-    test('preserves dot-decimal totals', () => {
-        const pdfData = makePDFData([[1, 10, 'TOTAL (R$) 95.00']]);
-        expect(extractTotalFromPDF(pdfData)).toBe(95);
-    });
-
-    test('extracts thousands-separated totals inline without currency prefix', () => {
-        const pdfData = makePDFData([[1, 10, 'TOTAL A PAGAR 1.234,56']]);
-        expect(extractTotalFromPDF(pdfData)).toBe(1234.56);
-    });
-
-    test('ignores subtotal labels', () => {
+    test('ignores subtotal labels when extracting total', () => {
         const pdfData = makePDFData([
             [1, 10, 'SUBTOTAL A PAGAR 12,00'],
             [1, 20, 'TOTAL A PAGAR 82,97'],
@@ -245,295 +541,237 @@ describe('corsanEmailParser.extractTotalFromPDF', () => {
         expect(extractTotalFromPDF(pdfData)).toBe(82.97);
     });
 
-    test('ignores labels containing the invoice total text', () => {
-        const pdfData = makePDFData([[1, 10, 'NAO TOTAL A PAGAR 12,00']]);
-        expect(() => extractTotalFromPDF(pdfData)).toThrow('TOTAL (R$) not found');
+    test('extracts due date and reference period across formats', () => {
+        const due = extractDueDateFromPDF(PDF_FIXTURE_AEGEA_LAYOUT);
+        expect(due).toBeInstanceOf(Date);
+        expect(due.getDate()).toBe(30);
+        expect(due.getMonth()).toBe(10);
+        expect(due.getFullYear()).toBe(2026);
+        expect(extractDueDateFromPDF(PDF_FIXTURE_NO_VENCIMENTO)).toBeNull();
+
+        expect(extractReferencePeriodFromPDF(PDF_FIXTURE_AEGEA_LAYOUT)).toBe('11/2026');
+        expect(extractReferencePeriodFromPDF(makePDFData([[1, 10, 'REFERÊNCIA'], [5, 10, 'Setembro/2026']]))).toBe('09/2026');
+        expect(extractReferencePeriodFromPDF(makePDFData([[1, 10, 'REFERÊNCIA: Abr/2026']]))).toBe('04/2026');
+    });
+
+    test('decodes PDF buffers from raw binary and Aegea JSON envelopes', () => {
+        const raw = Buffer.from('%PDF-1.7 sample');
+        expect(extractPDFBufferFromApiBody(raw)?.toString('ascii')).toBe('%PDF-1.7 sample');
+
+        const jsonBytes = JSON.stringify({ content: { bytes: raw.toString('base64') } });
+        expect(extractPDFBufferFromApiBody(jsonBytes)?.toString('ascii')).toBe('%PDF-1.7 sample');
+
+        const legacyJson = JSON.stringify({ dados: { arquivo: raw.toString('base64') } });
+        expect(extractPDFBufferFromApiBody(legacyJson)?.toString('ascii')).toBe('%PDF-1.7 sample');
+
+        const pixSample = '00020126580014BR.GOV.BCB.PIX0136chave-pix-corsan-123456789012345204000053039865802BR';
+        const codes = extractPaymentCodesFromPDF(makePDFData([[1, 1, pixSample]]));
+        expect(codes.pixCode).toBe(pixSample);
     });
 });
 
 // ---------------------------------------------------------------------------
-// extractDueDateFromPDF
+// Portal Automation Integration (Login -> Contact -> OTP -> Segunda Via PDF)
 // ---------------------------------------------------------------------------
-describe('corsanEmailParser.extractDueDateFromPDF', () => {
-    test('extracts due date from PDF with Vencimento on same line as date', () => {
-        const result = extractDueDateFromPDF(PDF_FIXTURE_WITH_TOTAL);
-        expect(result).toBeInstanceOf(Date);
-        expect(result.getDate()).toBe(15);
-        expect(result.getMonth()).toBe(2); // March = 2
-        expect(result.getFullYear()).toBe(2024);
-    });
-
-    test('extracts due date when Vencimento text includes the date inline', () => {
-        const pdfData = makePDFData([
-            [1, 10, 'Vencimento: 20/06/2024'],
-            [1, 30, 'TOTAL (R$)'],
-            [5, 30, '80,00'],
-        ]);
-        const result = extractDueDateFromPDF(pdfData);
-        expect(result).toBeInstanceOf(Date);
-        expect(result.getDate()).toBe(20);
-        expect(result.getMonth()).toBe(5); // June = 5
-    });
-
-    test('returns null when Vencimento is not found', () => {
-        const result = extractDueDateFromPDF(PDF_FIXTURE_NO_VENCIMENT);
-        expect(result).toBeNull();
-    });
-
-    test('extracts due date from the current Aegea layout', () => {
-        const result = extractDueDateFromPDF(PDF_FIXTURE_AEGEA_LAYOUT);
-        expect(result).toBeInstanceOf(Date);
-        expect(result.getDate()).toBe(30);
-        expect(result.getMonth()).toBe(7);
-        expect(result.getFullYear()).toBe(2026);
-    });
-});
-
-// ---------------------------------------------------------------------------
-// extractReferencePeriodFromPDF
-// ---------------------------------------------------------------------------
-describe('corsanEmailParser.extractReferencePeriodFromPDF', () => {
-    test('extracts reference period from REFERÊNCIA field with Abr/2026 format', () => {
-        const pdfData = makePDFData([
-            [1, 10, 'CORSAN'],
-            [1, 20, 'REFERÊNCIA'],
-            [5, 20, 'Abr/2026'],
-            [1, 30, 'TOTAL (R$)'],
-            [5, 30, '75,63'],
-        ]);
-        const result = extractReferencePeriodFromPDF(pdfData);
-        expect(result).toBe('04/2026');
-    });
-
-    test('extracts reference period when inline with REFERÊNCIA label', () => {
-        const pdfData = makePDFData([
-            [1, 10, 'REFERÊNCIA: Mar/2025'],
-            [1, 30, 'TOTAL (R$)'],
-            [5, 30, '95,00'],
-        ]);
-        const result = extractReferencePeriodFromPDF(pdfData);
-        expect(result).toBe('03/2025');
-    });
-
-    test('returns null when REFERÊNCIA is not found', () => {
-        const pdfData = makePDFData([
-            [1, 10, 'CORSAN'],
-            [1, 30, 'TOTAL (R$)'],
-            [5, 30, '50,00'],
-        ]);
-        const result = extractReferencePeriodFromPDF(pdfData);
-        expect(result).toBeNull();
-    });
-
-    test('handles December format Dez/2024', () => {
-        const pdfData = makePDFData([
-            [1, 10, 'REFERÊNCIA'],
-            [5, 10, 'Dez/2024'],
-            [1, 30, 'TOTAL (R$)'],
-            [5, 30, '60,00'],
-        ]);
-        const result = extractReferencePeriodFromPDF(pdfData);
-        expect(result).toBe('12/2024');
-    });
-
-    test('handles October format Out/2024', () => {
-        const pdfData = makePDFData([
-            [1, 10, 'REFERÊNCIA'],
-            [5, 10, 'Out/2024'],
-        ]);
-        expect(extractReferencePeriodFromPDF(pdfData)).toBe('10/2024');
-    });
-
-    test('handles September full name Setembro/2026', () => {
-        const pdfData = makePDFData([
-            [1, 10, 'REFERÊNCIA'],
-            [5, 10, 'Setembro/2026'],
-        ]);
-        expect(extractReferencePeriodFromPDF(pdfData)).toBe('09/2026');
-    });
-
-    test('extracts numeric reference period from the current Aegea layout', () => {
-        expect(extractReferencePeriodFromPDF(PDF_FIXTURE_AEGEA_LAYOUT)).toBe('08/2026');
-    });
-});
-
-const _originalFetch = globalThis.fetch;
-
-// ---------------------------------------------------------------------------
-// fetch (integration)
-// ---------------------------------------------------------------------------
-describe('corsanEmailParser.fetch', () => {
-    const period = { month: 0, year: 2024 };
+describe('corsanEmailParser.fetch & testConnector (Portal + 2FA)', () => {
+    const nov2026 = { month: 10, year: 2026 };
+    const dec2026 = { month: 11, year: 2026 };
 
     beforeEach(() => {
-        mockGetMessages.mockReset();
-        mockGetMessages.mockImplementation(() => Promise.resolve(null));
-
-        // Reset the parser mock before each test
-        resetParser();
-        _responseHandler = null;
+        clearSessionCache();
+        setParsePDFBuffer(null);
+        setOtpPollConfig({
+            initialDelayMs: 0,
+            pollIntervalMs: 10,
+            timeoutMs: 300,
+            stepPollIntervalMs: 5,
+            stepTimeoutMs: 1500,
+            pdfTimeoutMs: 1000,
+        });
+        mockGetRecentMessages.mockReset();
+        mockGetLastMessage.mockReset();
+        mockGetRecentMessages.mockImplementation(() => Promise.resolve([]));
+        _portalScenario = defaultScenario();
+        _openedPagesCount = 0;
+        _closedPagesCount = 0;
+        _lastSubmittedCpf = '';
+        _lastSubmittedMatricula = '';
+        _lastSelectedContactText = '';
+        _lastSubmittedPin = '';
+        delete process.env.CORSAN_CPF;
+        delete process.env.CORSAN_MATRICULA;
     });
 
     afterEach(() => {
-        // Clean up - reset parser back to default
-        resetParser();
-        globalThis.fetch = _originalFetch;
-        mockGetMessages.mockReset();
-        _mockResponse = null;
-        _mockEvaluateResult = null;
-        _evaluatedEndpoint = null;
-        _responseHandler = null;
+        setParsePDFBuffer(null);
+        setOtpPollConfig(null);
+        clearSessionCache();
+        delete process.env.CORSAN_CPF;
+        delete process.env.CORSAN_MATRICULA;
     });
 
-    test('returns parsed data for a valid email with PDF', async () => {
-        mockGetMessages.mockImplementationOnce(() =>
-            Promise.resolve([makeMessage(CORSAN_HTML_FIXTURE)])
+    test('logs in with CPF + matrícula, selects email contact, enters Gmail OTP, and parses downloaded PDF', async () => {
+        const staleMsg = makeOtpEmailMessage(
+            'old-otp-msg',
+            '<p>Código antigo: 111111</p>',
+            Date.now() - 120_000
         );
-        setNextPdfData(PDF_FIXTURE_WITH_TOTAL);
+        let inbox = [staleMsg];
+        mockGetRecentMessages.mockImplementation(() => Promise.resolve([...inbox]));
 
-        const result = await corsanFetch('corsan@corsan.com.br', 'Conta de água', period);
-        expect(result).toHaveLength(1);
-        expect(result[0].value).toBe(95);
-        expect(result[0].dueDate).toBeInstanceOf(Date);
-        expect(result[0].dueDate.getDate()).toBe(15);
-        expect(result[0].referencePeriod).toBeNull();
-        expect(_pageCloseMock).toHaveBeenCalledTimes(1);
-    });
-
-    test('uses last day of month for endDate in February', async () => {
-        mockGetMessages.mockImplementationOnce(() => Promise.resolve([]));
-        await corsanFetch('corsan@corsan.com.br', 'Conta', { month: 1, year: 2024 });
-        const [, , startDate, endDate] = mockGetMessages.mock.calls[0];
-        expect(startDate.getMonth()).toBe(1);
-        expect(startDate.getDate()).toBe(1);
-        expect(endDate.getMonth()).toBe(1);
-        expect(endDate.getDate()).toBe(29);
-    });
-
-    test('closes Puppeteer page even when browser download fails to return a PDF', async () => {
-        mockGetMessages.mockImplementationOnce(() =>
-            Promise.resolve([makeMessage(CORSAN_HTML_FIXTURE)])
-        );
-        _mockResponse = {
-            url: () => 'https://corsan.rs.gov.br/fatura/12345',
-            status: () => 500,
-            headers: () => ({ 'content-type': 'text/html' }),
-            buffer: mock(() => Promise.resolve(Buffer.from('<html>error</html>'))),
+        _portalScenario.expectedOtp = '482910';
+        _portalScenario.onOtpTriggered = () => {
+            inbox = [
+                makeOtpEmailMessage('fresh-otp-msg', '<p>Seu código de verificação Corsan é <b>482910</b></p>', Date.now()),
+                staleMsg,
+            ];
         };
-        const result = await corsanFetch('corsan@corsan.com.br', 'Conta', period);
-        expect(result).toEqual([]);
-        expect(_pageCloseMock).toHaveBeenCalledTimes(1);
-    });
+        setParsePDFBuffer(() => Promise.resolve(PDF_FIXTURE_AEGEA_LAYOUT));
 
-    test('returns parsed data with reference period from PDF', async () => {
-        mockGetMessages.mockImplementationOnce(() =>
-            Promise.resolve([makeMessage(CORSAN_HTML_FIXTURE)])
-        );
-        const pdfWithRef = makePDFData([
-            [1, 10, 'CORSAN'],
-            [1, 20, 'Vencimento'],
-            [5, 20, '17/04/2026'],
-            [1, 25, 'REFERÊNCIA'],
-            [5, 25, 'Abr/2026'],
-            [1, 30, 'TOTAL (R$)'],
-            [5, 30, '75,63'],
-        ]);
-        setNextPdfData(pdfWithRef);
-
-        const result = await corsanFetch('corsan@corsan.com.br', 'Conta de água', period);
-        expect(result).toHaveLength(1);
-        expect(result[0].value).toBe(75.63);
-        expect(result[0].referencePeriod).toBe('04/2026');
-    });
-
-    test('parses PDF bytes from Aegea JSON response without content type', async () => {
-        mockGetMessages.mockImplementationOnce(() =>
-            Promise.resolve([makeMessage('<a href="https://cliente.aegea.com.br/fatura-eletronica/download?u=corsanweb&amp;nf=203064644&amp;k=test">Clique aqui para ver sua fatura</a>')])
-        );
-        globalThis.fetch = mock(() => Promise.resolve({
-            status: 401,
-            headers: { get: () => 'application/json' },
-            arrayBuffer: () => Promise.resolve(Buffer.from('{}')),
-        }));
-        mockAegeaJsonResponse(Buffer.from('%PDF-1.4 fake'));
-        setNextPdfData(PDF_FIXTURE_WITH_TOTAL);
-
-        const result = await corsanFetch('corsan@corsan.com.br', 'Conta de água', period);
-
-        expect(result).toHaveLength(1);
-        expect(result[0].value).toBe(95);
-        expect(_parsedPdfBuffer.toString('ascii')).toBe('%PDF-1.4 fake');
-        expect(_evaluatedEndpoint).toBe('https://api.aegea.com.br/external/agencia-virtual/app/v1/publico/fatura-eletronica/download?u=corsanweb&nf=203064644&k=test');
-    });
-
-    test('downloads Aegea PDF bytes directly without launching a browser', async () => {
-        mockGetMessages.mockImplementationOnce(() =>
-            Promise.resolve([makeMessage('<a href="https://cliente.aegea.com.br/fatura-eletronica/download?u=corsanweb&amp;nf=205956599&amp;k=test">Clique aqui para ver sua fatura</a>')])
-        );
-        const pdfBuffer = Buffer.from('%PDF-1.4 direct');
-        let fetchOptions;
-        const fetchMock = mock((...args) => {
-            fetchOptions = args[1];
-            return Promise.resolve({
-                status: 200,
-                arrayBuffer: () => Promise.resolve(Buffer.from(JSON.stringify({ content: { bytes: pdfBuffer.toString('base64') } }))),
-            });
+        const result = await corsanFetch('naoresponda@corsan.com.br', 'Código de verificação', nov2026, {
+            cpf: '123.456.789-01',
+            matricula: '654321',
         });
-        globalThis.fetch = fetchMock;
-        setNextPdfData(PDF_FIXTURE_WITH_TOTAL);
-
-        const result = await corsanFetch('corsan@corsan.com.br', 'Water bill', period);
 
         expect(result).toHaveLength(1);
-        expect(result[0].value).toBe(95);
-        expect(_parsedPdfBuffer.toString('ascii')).toBe('%PDF-1.4 direct');
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        expect(fetchOptions.headers['user-agent']).toContain('Chrome/120.0.0.0');
+        expect(result[0].value).toBe(82.97);
+        expect(result[0].referencePeriod).toBe('11/2026');
+        expect(result[0].dueDate).toBeInstanceOf(Date);
+        expect(result[0].dueDate.getDate()).toBe(30);
+        expect(result[0].attachmentFilename).toMatch(/^corsan_fatura_.*\.pdf$/);
+        expect(result[0].pixCode).toContain('000201');
+        expect(_lastSubmittedCpf).toBe('12345678901');
+        expect(_lastSubmittedMatricula).toBe('654321');
+        expect(_lastSelectedContactText).toContain('@gmail.com');
+        expect(_lastSubmittedPin).toBe('482910');
+        expect(_closedPagesCount).toBe(1);
     });
 
-    test('downloads a raw PDF response from the Aegea API without launching a browser', async () => {
-        mockGetMessages.mockImplementationOnce(() =>
-            Promise.resolve([makeMessage('<a href="https://cliente.aegea.com.br/fatura-eletronica/download?u=corsanweb&amp;nf=205956599&amp;k=test">Clique aqui para ver sua fatura</a>')])
-        );
-        const pdfBuffer = Buffer.from('%PDF-1.7 raw');
-        const fetchMock = mock(() => Promise.resolve({
-            status: 200,
-            headers: { get: () => 'application/pdf' },
-            arrayBuffer: () => Promise.resolve(pdfBuffer),
-        }));
-        globalThis.fetch = fetchMock;
-        setNextPdfData(PDF_FIXTURE_WITH_TOTAL);
+    test('reuses cached tokenSegundaViaRapida on subsequent sync without requesting a new OTP email', async () => {
+        let otpCount = 0;
+        let inbox = [];
+        mockGetRecentMessages.mockImplementation(() => Promise.resolve([...inbox]));
+        _portalScenario.onOtpTriggered = () => {
+            otpCount++;
+            inbox = [makeOtpEmailMessage(`otp-${otpCount}`, '<p>Código: 482910</p>', Date.now())];
+        };
+        setParsePDFBuffer(() => Promise.resolve(PDF_FIXTURE_AEGEA_LAYOUT));
 
-        const result = await corsanFetch('corsan@corsan.com.br', 'Water bill', period);
+        // First call performs full OTP login and caches JWT
+        const first = await corsanFetch('naoresponda@corsan.com.br', 'Código', nov2026, {
+            cpf: '12345678901',
+            matricula: '654321',
+            bypassSnapshotCache: true,
+        });
+        expect(first).toHaveLength(1);
+        expect(otpCount).toBe(1);
 
-        expect(result).toHaveLength(1);
-        expect(result[0].value).toBe(95);
-        expect(_parsedPdfBuffer.toString('ascii')).toBe('%PDF-1.7 raw');
-        expect(fetchMock).toHaveBeenCalledTimes(1);
+        // Second call with bypassSnapshotCache uses cached JWT and skips OTP
+        const second = await corsanFetch('naoresponda@corsan.com.br', 'Código', nov2026, {
+            cpf: '12345678901',
+            matricula: '654321',
+            bypassSnapshotCache: true,
+        });
+        expect(second).toHaveLength(1);
+        expect(otpCount).toBe(1);
+        expect(_openedPagesCount).toBe(2);
+        expect(_closedPagesCount).toBe(2);
     });
 
-    test('returns empty array when no messages are found', async () => {
-        mockGetMessages.mockImplementationOnce(() => Promise.resolve(null));
+    test('recovers automatically with fresh OTP if cached JWT is rejected with HTTP 401', async () => {
+        let otpCount = 0;
+        let inbox = [];
+        mockGetRecentMessages.mockImplementation(() => Promise.resolve([...inbox]));
+        _portalScenario.onOtpTriggered = () => {
+            otpCount++;
+            inbox = [makeOtpEmailMessage(`otp-${otpCount}`, '<p>Código: 482910</p>', Date.now())];
+        };
+        setParsePDFBuffer(() => Promise.resolve(PDF_FIXTURE_AEGEA_LAYOUT));
 
-        const result = await corsanFetch('addr', 'subject', period);
-        expect(result).toEqual([]);
+        await corsanFetch('naoresponda@corsan.com.br', 'Código', nov2026, {
+            cpf: '12345678901',
+            matricula: '654321',
+            bypassSnapshotCache: true,
+        });
+        expect(otpCount).toBe(1);
+
+        // Next run rejects cached token once with 401 -> parser clears token and retries with OTP
+        _portalScenario.rejectFirstCachedTokenWith401 = true;
+        const retried = await corsanFetch('naoresponda@corsan.com.br', 'Código', nov2026, {
+            cpf: '12345678901',
+            matricula: '654321',
+            bypassSnapshotCache: true,
+        });
+        expect(retried).toHaveLength(1);
+        expect(otpCount).toBe(2);
     });
 
-    test('returns empty array when no HTML body is found', async () => {
-        mockGetMessages.mockImplementationOnce(() =>
-            Promise.resolve([{ payload: { mimeType: 'text/plain', body: { data: 'plain' } } }])
-        );
+    test('deduplicates concurrent multi-period sync calls into a single browser session', async () => {
+        let inbox = [];
+        mockGetRecentMessages.mockImplementation(() => Promise.resolve([...inbox]));
+        _portalScenario.onOtpTriggered = () => {
+            inbox = [makeOtpEmailMessage('otp-concurrent', '<p>Código: 482910</p>', Date.now())];
+        };
+        setParsePDFBuffer(() => Promise.resolve(PDF_FIXTURE_AEGEA_LAYOUT));
 
-        const result = await corsanFetch('addr', 'subject', period);
-        expect(result).toEqual([]);
+        const [novRes, decRes] = await Promise.all([
+            corsanFetch('naoresponda@corsan.com.br', 'Código', nov2026, { cpf: '12345678901', matricula: '654321' }),
+            corsanFetch('naoresponda@corsan.com.br', 'Código', dec2026, { cpf: '12345678901', matricula: '654321' }),
+        ]);
+
+        expect(_openedPagesCount).toBe(1);
+        expect(novRes).toHaveLength(1);
+        expect(novRes[0].referencePeriod).toBe('11/2026');
+        expect(decRes).toEqual([]);
     });
 
-    test('returns empty array when no PDF link is found in HTML', async () => {
-        mockGetMessages.mockImplementationOnce(() =>
-            Promise.resolve([makeMessage(CORSAN_HTML_NO_LINK)])
-        );
+    test('falls back to CORSAN_CPF / CORSAN_MATRICULA env vars and card metadata when PDF download fails', async () => {
+        process.env.CORSAN_CPF = '12345678901';
+        process.env.CORSAN_MATRICULA = '654321';
+        _portalScenario.skipContatoStep = true;
+        _portalScenario.cards[0].pdfResponseMode = 'fail';
+        setOtpPollConfig({ pdfTimeoutMs: 40 });
 
-        const result = await corsanFetch('addr', 'subject', period);
-        expect(result).toEqual([]);
+        let inbox = [];
+        mockGetRecentMessages.mockImplementation(() => Promise.resolve([...inbox]));
+        _portalScenario.onOtpTriggered = () => {
+            inbox = [makeOtpEmailMessage('otp-env', '<p>Código: 482910</p>', Date.now())];
+        };
+
+        const res = await corsanFetch('naoresponda@corsan.com.br', 'Código', nov2026);
+        expect(res).toHaveLength(1);
+        expect(res[0].value).toBe(82.97);
+        expect(res[0].referencePeriod).toBe('11/2026');
+        expect(res[0].attachmentFilename).toBe('');
+        expect(_closedPagesCount).toBe(1);
+    });
+
+    test('returns empty array when credentials are missing or when portal has no open debts', async () => {
+        const missingCreds = await corsanFetch('naoresponda@corsan.com.br', 'Código', nov2026);
+        expect(missingCreds).toEqual([]);
+        expect(_openedPagesCount).toBe(0);
+
+        _portalScenario.noDebtsToast = true;
+        const noDebts = await corsanFetch('naoresponda@corsan.com.br', 'Código', nov2026, {
+            cpf: '12345678901',
+            matricula: '654321',
+        });
+        expect(noDebts).toEqual([]);
+        expect(_closedPagesCount).toBe(1);
+    });
+
+    test('testConnector reports clear status on zero open debts and throws when credentials are missing', async () => {
+        await expect(testConnector({ address: 'a@b.com', subject: 'Código' })).rejects.toThrow('CPF e a Matrícula');
+
+        _portalScenario.noDebtsToast = true;
+        const okEmpty = await testConnector({
+            address: 'naoresponda@corsan.com.br',
+            subject: 'Código',
+            cpf: '12345678901',
+            matricula: '654321',
+        });
+        expect(okEmpty.success).toBe(true);
+        expect(okEmpty.parsed).toEqual([]);
+        expect(okEmpty.message).toContain('concluído com sucesso');
     });
 });

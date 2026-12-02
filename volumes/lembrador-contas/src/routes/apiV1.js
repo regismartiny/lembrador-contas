@@ -401,7 +401,14 @@ router.get('/bootstrap', asyncHandler(async function (req, res) {
         bills,
         sources: {
             tables: tablesRaw.map(t => ({ ...t, _id: String(t._id) })).sort((a, b) => (a.name || '').localeCompare(b.name || '')),
-            emails: emailsRaw.map(e => ({ ...e, _id: String(e._id) })).sort((a, b) => (a.address || '').localeCompare(b.address || '')),
+            emails: emailsRaw
+                .map(e => ({
+                    ...e,
+                    _id: String(e._id),
+                    cpf: req.apiContext.isAdmin ? (e.cpf || '') : '',
+                    matricula: req.apiContext.isAdmin ? (e.matricula || '') : '',
+                }))
+                .sort((a, b) => (a.address || '').localeCompare(b.address || '')),
             apis: apisRaw.map(a => ({ ...a, _id: String(a._id) })).sort((a, b) => (a.name || '').localeCompare(b.name || '')),
             availablePdfs: req.apiContext.isAdmin ? availablePdfFiles : [],
         },
@@ -901,10 +908,12 @@ router.post('/emails', requireApiAdmin, asyncHandler(async function (req, res) {
     const address = String(req.body?.address || '').trim();
     const subject = String(req.body?.subject || '').trim();
     const dataParser = req.body?.dataParser;
+    const cpf = String(req.body?.cpf || '').replace(/\D/g, '');
+    const matricula = String(req.body?.matricula || '').replace(/\D/g, '');
     if (!address || !subject || !Object.keys(DataParserEnum).includes(dataParser)) {
         return res.status(400).json({ error: 'Informe remetente, assunto e um parser válido.' });
     }
-    const email = new db.Email({ address, subject, dataParser, status: 'ACTIVE' });
+    const email = new db.Email({ address, subject, dataParser, cpf, matricula, status: 'ACTIVE' });
     const saved = await email.save();
     res.status(201).json({ email: saved });
 }));
@@ -915,6 +924,8 @@ router.put('/emails/:id', requireApiAdmin, asyncHandler(async function (req, res
     const address = String(req.body?.address || '').trim();
     const subject = String(req.body?.subject || '').trim();
     const dataParser = req.body?.dataParser;
+    const cpf = String(req.body?.cpf || '').replace(/\D/g, '');
+    const matricula = String(req.body?.matricula || '').replace(/\D/g, '');
     if (!address || !subject || !Object.keys(DataParserEnum).includes(dataParser)) {
         return res.status(400).json({ error: 'Informe remetente, assunto e um parser válido.' });
     }
@@ -922,6 +933,8 @@ router.put('/emails/:id', requireApiAdmin, asyncHandler(async function (req, res
         address,
         subject,
         dataParser,
+        cpf,
+        matricula,
         status: ['ACTIVE', 'INACTIVE'].includes(req.body?.status) ? req.body.status : 'ACTIVE',
     };
     const updated = await db.Email.findOneAndUpdate({ _id: id }, { $set: updates }, { new: true });
@@ -943,15 +956,19 @@ router.post('/emails/:id/test', requireApiAdmin, asyncHandler(async function (re
 
     try {
         const parserName = DataParserEnum[email.dataParser];
+        const parser = await import(`../parser/${parserName}.js`);
+        if (typeof parser.testConnector === 'function') {
+            const result = await parser.testConnector(email);
+            return res.json(result);
+        }
         const message = await emailUtils.getLastMessage(email.address, email.subject);
         if (!message) {
             return res.json({ success: false, message: 'Nenhuma mensagem correspondente encontrada na caixa de entrada.' });
         }
-        const parser = await import(`../parser/${parserName}.js`);
         const parsed = await parser.parseEmailData(message);
         res.json({ success: Boolean(parsed), parsed });
     } catch (err) {
-        res.status(502).json({ success: false, error: err.message || 'Falha ao testar leitura do Gmail.' });
+        res.status(502).json({ success: false, error: err.message || 'Falha ao testar conector.' });
     }
 }));
 

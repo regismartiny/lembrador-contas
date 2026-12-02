@@ -82,6 +82,8 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
     address: '',
     subject: '',
     dataParser: 'CPFL_EMAIL',
+    cpf: '',
+    matricula: '',
     status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE',
   });
 
@@ -254,6 +256,8 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
         address: em.address,
         subject: em.subject,
         dataParser: em.dataParser,
+        cpf: em.cpf || '',
+        matricula: em.matricula || '',
         status: em.status || 'ACTIVE',
       });
     } else {
@@ -262,6 +266,8 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
         address: '',
         subject: '',
         dataParser: Object.keys(dataParsers)[0] || 'CPFL_EMAIL',
+        cpf: '',
+        matricula: '',
         status: 'ACTIVE',
       });
     }
@@ -579,6 +585,16 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
                   <div className="text-xs text-[var(--wallet-muted)]">
                     Assunto: <strong>{em.subject}</strong> · Parser:{' '}
                     <code className="font-mono text-violet-400">{em.dataParser}</code>
+                    {em.dataParser === 'CORSAN_EMAIL' && (
+                      <>
+                        {' · '}
+                        <span>
+                          {em.matricula
+                            ? `Matrícula: ${em.matricula}`
+                            : 'CPF/Matrícula via .env'}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
                 {isAdmin && (
@@ -590,7 +606,11 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
                       className="px-3 py-1.5 rounded-xl bg-violet-500/15 border border-violet-500/30 text-violet-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
                     >
                       <Play className="w-3 h-3" />
-                      {testingId === em._id ? 'Testando...' : 'Testar Gmail'}
+                      {testingId === em._id
+                        ? 'Testando...'
+                        : em.dataParser === 'CORSAN_EMAIL'
+                        ? 'Testar Portal'
+                        : 'Testar Gmail'}
                     </button>
                     <button
                       type="button"
@@ -1032,32 +1052,6 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
             <div className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-[var(--wallet-muted)] mb-1">
-                  E-mail Remetente
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={emailForm.address}
-                  onChange={e => setEmailForm({ ...emailForm, address: e.target.value })}
-                  placeholder="fatura@corsan.com.br"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[var(--wallet-muted)] mb-1">
-                  Filtro de Assunto
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={emailForm.subject}
-                  onChange={e => setEmailForm({ ...emailForm, subject: e.target.value })}
-                  placeholder="Sua fatura chegou"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[var(--wallet-muted)] mb-1">
                   Parser Extrator
                 </label>
                 <select
@@ -1071,6 +1065,79 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
                     </option>
                   ))}
                 </select>
+              </div>
+              {emailForm.dataParser === 'CORSAN_EMAIL' && (
+                <div className="p-3 rounded-2xl bg-violet-500/10 border border-violet-500/20 text-xs text-[var(--wallet-muted)] space-y-2.5">
+                  <p>
+                    Acessa <strong className="text-[var(--wallet-text)]">cliente.corsan.com.br/entrar</strong> com CPF e Matrícula e lê no Gmail o código de verificação de 6 dígitos.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--wallet-muted)] mb-1">
+                        CPF / CNPJ (opcional se usar .env)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={emailForm.cpf}
+                        onChange={e => setEmailForm({ ...emailForm, cpf: e.target.value })}
+                        placeholder="000.000.000-00"
+                        className="w-full px-3 py-2 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-xs text-[var(--wallet-text)] font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--wallet-muted)] mb-1">
+                        Matrícula (sem dígito)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={emailForm.matricula}
+                        onChange={e => setEmailForm({ ...emailForm, matricula: e.target.value })}
+                        placeholder="Ex.: 123456"
+                        className="w-full px-3 py-2 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-xs text-[var(--wallet-text)] font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-semibold text-[var(--wallet-muted)] mb-1">
+                  {emailForm.dataParser === 'CORSAN_EMAIL'
+                    ? 'Remetente do E-mail de Código (2FA)'
+                    : 'E-mail Remetente'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={emailForm.address}
+                  onChange={e => setEmailForm({ ...emailForm, address: e.target.value })}
+                  placeholder={
+                    emailForm.dataParser === 'CORSAN_EMAIL'
+                      ? 'naoresponda@corsan.com.br'
+                      : 'fatura@cpfl.com.br'
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[var(--wallet-muted)] mb-1">
+                  {emailForm.dataParser === 'CORSAN_EMAIL'
+                    ? 'Assunto do E-mail de Código (2FA)'
+                    : 'Filtro de Assunto'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={emailForm.subject}
+                  onChange={e => setEmailForm({ ...emailForm, subject: e.target.value })}
+                  placeholder={
+                    emailForm.dataParser === 'CORSAN_EMAIL'
+                      ? 'Código de verificação'
+                      : 'Sua fatura chegou'
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-sm"
+                />
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">

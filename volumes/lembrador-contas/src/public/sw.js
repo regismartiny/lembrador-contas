@@ -22,7 +22,7 @@ function checkNotificationsPermission() {
    return true;
 }
 
-const CACHE_NAME = 'lembrador-contas-v4';
+const CACHE_NAME = 'lembrador-contas-v5';
 const STATIC_ASSETS = [
    '/stylesheets/starter-template.css',
    '/main.js',

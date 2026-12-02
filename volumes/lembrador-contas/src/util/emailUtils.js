@@ -65,6 +65,25 @@ async function getLastMessage(sender, subject) {
     return await gmail.getMessage(messages[0].id, null)
 }
 
+async function getRecentMessages(sender, subject, maxResults = 5) {
+    const queryParts = [];
+    if (sender) queryParts.push(`from:${sender}`);
+    if (subject) queryParts.push(`subject:"${subject}"`);
+    queryParts.push('newer_than:1d');
+
+    const gmail = await loadGmail();
+    const messages = await gmail.findMessages(queryParts.join(' '));
+    if (!messages || messages.length === 0) return [];
+
+    const recentSlice = messages.slice(0, maxResults);
+    const fullMessages = [];
+    for (const message of recentSlice) {
+        const fullMessage = await gmail.getMessage(message.id, null);
+        if (fullMessage) fullMessages.push(fullMessage);
+    }
+    return fullMessages;
+}
+
 async function getAttachmentFromMessage(message) {
     const headers = message.payload.headers;
     
@@ -121,4 +140,4 @@ function formatDateYYYYMMDD(date) {
     return `${y}/${m}/${d}`
 }
 
-export default { getMessagesByDateInterval, getMessages, getLastMessage, getAttachmentFromMessage, getPDFFromAttachment };
+export default { getMessagesByDateInterval, getMessages, getLastMessage, getRecentMessages, getAttachmentFromMessage, getPDFFromAttachment };

@@ -304,7 +304,10 @@ async function findEmailBills(bill, period, preloadedEmail = undefined) {
 async function parseEmailData(email, period) {
     const parserModule = await import(`../parser/${db.DataParserEnum[email.dataParser]}`);
     const parser = parserModule.default || parserModule;
-    return parser.fetch(email.address, email.subject, period)
+    return parser.fetch(email.address, email.subject, period, {
+        cpf: email.cpf,
+        matricula: email.matricula,
+    })
 }
 
 async function findActiveApiBills(billsSourceApi, periods) {

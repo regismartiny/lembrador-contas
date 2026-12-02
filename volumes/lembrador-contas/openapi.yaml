@@ -9,7 +9,7 @@ info:
     **Authentication:** All routes (except `/health`, `/login`, `/logout`) require
     an active session. Set the `APP_PASSWORD` environment variable to enable the
     passphrase gate; leave it unset to disable auth entirely (dev mode).
-  version: "0.6.1"
+  version: "1.1.0"
 
 servers:
   - url: http://localhost:9090
@@ -139,6 +139,8 @@ components:
         address:    { type: string, format: email, example: "noreply@cpfl.com.br" }
         subject:    { type: string, example: "Sua fatura CPFL" }
         dataParser: { type: string, enum: [CPFL_EMAIL, CORSAN_EMAIL] }
+        cpf:        { type: string, example: "12345678901", description: "CPF/CNPJ (apenas dígitos) para login no portal Corsan" }
+        matricula:  { type: string, example: "123456", description: "Matrícula do imóvel (sem dígito verificador) para o portal Corsan" }
         status:     { $ref: '#/components/schemas/StatusEnum' }
 
     API:
@@ -633,6 +635,8 @@ paths:
                 address:    { type: string, format: email }
                 subject:    { type: string }
                 dataParser: { type: string, enum: [CPFL_EMAIL, CORSAN_EMAIL] }
+                cpf:        { type: string }
+                matricula:  { type: string }
       responses:
         "302":
           $ref: '#/components/responses/Redirect'
@@ -666,6 +670,8 @@ paths:
                 address:    { type: string, format: email }
                 subject:    { type: string }
                 dataParser: { type: string, enum: [CPFL_EMAIL, CORSAN_EMAIL] }
+                cpf:        { type: string }
+                matricula:  { type: string }
                 status:     { $ref: '#/components/schemas/StatusEnum' }
       responses:
         "302":
