@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import fs from 'fs';
 import path from 'path';
 import logger from '../util/logger.js';
+import { validateExternalApiUrl } from '../util/urlValidator.js';
 import { findHTMLPart, parseBrazilianCurrency } from './parserHelpers.js';
 
 const DOWNLOADS_DIR = path.join(process.cwd(), 'downloads');
@@ -13,15 +14,13 @@ const CORSAN_LOGIN_URL = 'https://cliente.corsan.com.br/entrar';
 const CORSAN_SEGUNDA_VIA_ROUTE = '/entrar/segunda-via-rapida';
 
 const BROWSER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
-const ALLOWED_PORTAL_HOSTS = new Set([
-    'cliente.corsan.com.br',
-    'api.aegea.com.br',
-    'cliente.aegea.com.br',
-    'corsan.rs.gov.br',
-    'www.google.com',
-    'www.gstatic.com',
+const BLOCKED_THIRD_PARTY_HOSTS = new Set([
+    'www.googletagmanager.com',
+    'www.clarity.ms',
+    'aegea.my.site.com',
+    'aegea.my.salesforce-scrt.com',
 ]);
-const BLOCKED_RESOURCE_TYPES = new Set(['font', 'media']);
+const BLOCKED_RESOURCE_TYPES = new Set(['media']);
 const DOWNLOADS_RETENTION_DAYS = parseInt(process.env.DOWNLOADS_RETENTION_DAYS || '7', 10);
 const BROWSER_IDLE_TIMEOUT_MS = parseInt(process.env.PUPPETEER_IDLE_TIMEOUT_MS || '60000', 10);
 const SNAPSHOT_TTL_MS = 30_000;
@@ -293,11 +292,16 @@ function resolveCredentials(options = {}) {
 function isAllowedPortalUrl(value) {
     try {
         const parsedUrl = new URL(value);
-        return parsedUrl.protocol === 'https:' &&
-            ALLOWED_PORTAL_HOSTS.has(parsedUrl.hostname) &&
-            !parsedUrl.port &&
-            !parsedUrl.username &&
-            !parsedUrl.password;
+        if (
+            parsedUrl.protocol !== 'https:' ||
+            parsedUrl.port ||
+            parsedUrl.username ||
+            parsedUrl.password ||
+            BLOCKED_THIRD_PARTY_HOSTS.has(parsedUrl.hostname)
+        ) {
+            return false;
+        }
+        return validateExternalApiUrl(value).valid;
     } catch {
         return false;
     }
@@ -453,10 +457,18 @@ async function loadOpenInvoicesFromPortal({ accountKey, cpfDigits, matriculaDigi
         const browser = await getBrowser();
         page = await browser.newPage();
 
+        if (typeof page.setViewport === 'function') {
+            await page.setViewport({ width: 1280, height: 1024 }).catch(() => {});
+        }
+
         await page.setRequestInterception(true);
         page.on('request', request => {
             const resourceType = typeof request.resourceType === 'function' ? request.resourceType() : '';
-            const allowed = isAllowedPortalUrl(request.url()) && !BLOCKED_RESOURCE_TYPES.has(resourceType);
+            const reqUrl = request.url();
+            const allowed = isAllowedPortalUrl(reqUrl) && !BLOCKED_RESOURCE_TYPES.has(resourceType);
+            if (!allowed && resourceType !== 'media') {
+                logger.debug({ url: reqUrl, resourceType }, 'Aborted third-party or unsafe request');
+            }
             const action = allowed ? request.continue() : request.abort();
             action.catch(err => {
                 logger.debug({ err }, 'Request interception handler settled after navigation');
@@ -477,6 +489,8 @@ async function loadOpenInvoicesFromPortal({ accountKey, cpfDigits, matriculaDigi
 
         const debitosPayloads = [];
         let authRejectedOnDebitos = false;
+        let portalApiError = null;
+        let lastAegeaApiCall = null;
         let pendingPdfWaiter = null;
 
         page.on('response', async (response) => {
@@ -485,6 +499,36 @@ async function loadOpenInvoicesFromPortal({ accountKey, cpfDigits, matriculaDigi
                 const responseUrl = response.url() || '';
                 const headers = response.headers?.() || {};
                 const contentType = (headers['content-type'] || '').toLowerCase();
+
+                if (responseUrl.includes('api.aegea.com.br')) {
+                    let pathname = responseUrl;
+                    try {
+                        pathname = new URL(responseUrl).pathname;
+                    } catch {
+                        // keep raw url
+                    }
+                    lastAegeaApiCall = { pathname, status };
+                    logger.info({ pathname, status }, 'CORSAN Aegea API response received');
+
+                    const isAuthFlowEndpoint =
+                        pathname.includes('/cliente/contatos') ||
+                        pathname.includes('/cliente/contato/enviar-codigo') ||
+                        pathname.includes('/cliente/contato/validar-codigo') ||
+                        pathname.includes('/debito-totais-deslogado');
+
+                    if (isAuthFlowEndpoint && status >= 400 && !(pathname.includes('/debito-totais-deslogado') && cachedToken && (status === 401 || status === 403))) {
+                        let detail = `HTTP ${status} em ${pathname}`;
+                        try {
+                            const buf = await response.buffer();
+                            const errJson = JSON.parse(buf.toString('utf8'));
+                            const parts = [errJson?.error, errJson?.description, errJson?.message].filter(Boolean);
+                            if (parts.length > 0) detail = parts.join(': ');
+                        } catch {
+                            // keep HTTP status fallback
+                        }
+                        portalApiError = { status, pathname, message: detail };
+                    }
+                }
 
                 if (responseUrl.includes('debito-totais-deslogado')) {
                     if (status === 401 || status === 403) {
@@ -542,14 +586,19 @@ async function loadOpenInvoicesFromPortal({ accountKey, cpfDigits, matriculaDigi
         // Snapshot existing OTP message IDs BEFORE submitting credentials
         let knownMessageIds = await snapshotRecentMessageIds(address, subject);
         let otpRequestedAtMs = Date.now();
+        portalApiError = null;
 
         // Fill CPF/CNPJ and Matrícula on the "2ª via rápida de fatura" form
         await fillCredentialsAndSubmit(page, cpfDigits, matriculaDigits);
 
-        let state = await waitForPortalState(page, () => ({
+        const getNetState = () => ({
             authRejectedOnDebitos,
             hasDebitosPayload: debitosPayloads.length > 0,
-        }));
+            portalApiError,
+            lastAegeaApiCall,
+        });
+
+        let state = await waitForPortalState(page, getNetState);
 
         if (state.kind === 'auth_rejected') {
             const err = new Error('Sessão anterior expirada no portal da Corsan.');
@@ -567,15 +616,13 @@ async function loadOpenInvoicesFromPortal({ accountKey, cpfDigits, matriculaDigi
         }
 
         if (state.kind === 'contato') {
-            logger.debug('Selecting email contact option on CORSAN portal');
+            logger.info('Selecting email contact option on CORSAN portal');
             knownMessageIds = await snapshotRecentMessageIds(address, subject);
             otpRequestedAtMs = Date.now();
+            portalApiError = null;
             await selectEmailContactAndConfirm(page);
 
-            state = await waitForPortalState(page, () => ({
-                authRejectedOnDebitos,
-                hasDebitosPayload: debitosPayloads.length > 0,
-            }), { expectPinOrDebitos: true });
+            state = await waitForPortalState(page, getNetState, { expectPinOrDebitos: true });
 
             if (state.kind === 'error') {
                 throw new Error(state.message || 'Falha ao solicitar envio do código de verificação da Corsan.');
@@ -591,12 +638,10 @@ async function loadOpenInvoicesFromPortal({ accountKey, cpfDigits, matriculaDigi
             });
 
             logger.info('Submitting 6-digit verification code to CORSAN portal');
+            portalApiError = null;
             await submitPinCode(page, otpCode);
 
-            state = await waitForPortalState(page, () => ({
-                authRejectedOnDebitos,
-                hasDebitosPayload: debitosPayloads.length > 0,
-            }), { expectDebitosOnly: true });
+            state = await waitForPortalState(page, getNetState, { expectDebitosOnly: true });
 
             if (state.kind === 'error') {
                 throw new Error(state.message || 'Código de verificação rejeitado pelo portal da Corsan.');
@@ -663,9 +708,11 @@ async function loadOpenInvoicesFromPortal({ accountKey, cpfDigits, matriculaDigi
 async function dismissCookieBanner(page) {
     try {
         await page.evaluate(() => {
-            // eslint-disable-next-line no-undef
+            /* eslint-disable no-undef */
             const btn = document.querySelector('button.aviso-cookies__btn-rejeitar, button.aviso-cookies__btn-aceitar');
             if (btn) btn.click();
+            document.querySelector('.aviso-cookies')?.remove?.();
+            /* eslint-enable no-undef */
         });
     } catch {
         // ignore if absent
@@ -675,28 +722,39 @@ async function dismissCookieBanner(page) {
 async function fillCredentialsAndSubmit(page, cpfDigits, matriculaDigits) {
     const cpfSelector = 'input[formcontrolname="cpf_cnpj"]';
     const matriculaSelector = 'input[formcontrolname="matricula"]';
-    const submitSelector = 'button.botao-consulta';
 
     if (typeof page.waitForSelector === 'function') {
         await page.waitForSelector(cpfSelector, { timeout: 15000 });
         await page.waitForSelector(matriculaSelector, { timeout: 15000 });
     }
 
-    if (typeof page.click === 'function') {
-        await page.click(cpfSelector).catch(() => {});
+    // Wait briefly for Google reCAPTCHA v3 client (if loaded on the real page) so execute() does not queue indefinitely
+    if (typeof page.waitForFunction === 'function') {
+        await page.waitForFunction(
+            () => {
+                // eslint-disable-next-line no-undef
+                const scripts = document.querySelectorAll('script[src*="recaptcha"]');
+                return scripts.length === 0 || typeof globalThis.grecaptcha?.execute === 'function';
+            },
+            { timeout: 5000 }
+        ).catch(() => {});
+    }
+
+    if (typeof page.focus === 'function') {
+        await page.focus(cpfSelector).catch(() => {});
     }
     if (typeof page.type === 'function') {
         await page.type(cpfSelector, cpfDigits);
     }
 
-    if (typeof page.click === 'function') {
-        await page.click(matriculaSelector).catch(() => {});
+    if (typeof page.focus === 'function') {
+        await page.focus(matriculaSelector).catch(() => {});
     }
     if (typeof page.type === 'function') {
         await page.type(matriculaSelector, matriculaDigits);
     }
 
-    // Ensure Angular FormControls received input/blur events and submit button is enabled
+    // Normalize values and trigger Angular Reactive Forms input + blur events
     await page.evaluate((cpfVal, matVal) => {
         /* eslint-disable no-undef */
         const ensureInput = (sel, val) => {
@@ -707,9 +765,9 @@ async function fillCredentialsAndSubmit(page, cpfDigits, matriculaDigits) {
                 const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
                 if (setter) setter.call(el, val);
                 else el.value = val;
-                el.dispatchEvent(new Event('input', { bubbles: true }));
-                el.dispatchEvent(new Event('change', { bubbles: true }));
             }
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
             el.dispatchEvent(new Event('blur', { bubbles: true }));
         };
         ensureInput('input[formcontrolname="cpf_cnpj"]', cpfVal);
@@ -717,34 +775,63 @@ async function fillCredentialsAndSubmit(page, cpfDigits, matriculaDigits) {
         /* eslint-enable no-undef */
     }, cpfDigits, matriculaDigits);
 
-    if (typeof page.waitForFunction === 'function') {
-        await page.waitForFunction(
-            () => {
-                // eslint-disable-next-line no-undef
-                const btn = document.querySelector('button.botao-consulta');
-                return Boolean(btn && !btn.disabled);
-            },
-            { timeout: 5000 }
-        ).catch(() => {});
-    }
+    await sleep(100);
 
-    if (typeof page.click === 'function') {
-        await page.click(submitSelector);
-    } else {
-        await page.evaluate(() => {
-            // eslint-disable-next-line no-undef
-            document.querySelector('button.botao-consulta')?.click();
-        });
+    const submitCheck = await page.evaluate(() => {
+        /* eslint-disable no-undef */
+        const fieldErr = (document.querySelector('.campos__mensagem-erro, p-message')?.textContent || '').trim();
+        const btn = document.querySelector('button.botao-consulta');
+        if (!btn) {
+            return { ok: false, reason: 'Botão CONSULTAR DÉBITOS não encontrado na página da Corsan.' };
+        }
+        if (btn.disabled) {
+            return {
+                ok: false,
+                reason: fieldErr || 'Formulário da Corsan inválido (verifique se o CPF/CNPJ e a Matrícula estão corretos).',
+            };
+        }
+
+        btn.scrollIntoView?.({ block: 'center' });
+        btn.click();
+        return { ok: true };
+        /* eslint-enable no-undef */
+    });
+
+    if (!submitCheck?.ok) {
+        throw new Error(submitCheck?.reason || 'Não foi possível enviar o formulário da Corsan.');
     }
+}
+
+function classifyPortalMessage(rawText) {
+    const text = String(rawText || '').replace(/\s+/g, ' ').trim();
+    if (!text) return null;
+    const lower = text.toLowerCase();
+    if (
+        lower.includes('não possui débito') ||
+        lower.includes('nao possui debito') ||
+        lower.includes('nenhum débito') ||
+        lower.includes('nenhum debito') ||
+        lower.includes('nenhuma fatura em aberto') ||
+        lower.includes('sem débitos') ||
+        lower.includes('sem debitos') ||
+        lower.includes('nada consta')
+    ) {
+        return { kind: 'no_debts', message: text };
+    }
+    return { kind: 'error', message: text };
 }
 
 async function waitForPortalState(page, getNetworkFlags, opts = {}) {
     const deadline = Date.now() + _otpPollConfig.stepTimeoutMs;
+    let lastDiagnostics = null;
 
     while (Date.now() < deadline) {
         const net = getNetworkFlags();
         if (net.authRejectedOnDebitos) {
             return { kind: 'auth_rejected' };
+        }
+        if (net.portalApiError) {
+            return classifyPortalMessage(net.portalApiError.message);
         }
 
         const domState = await page.evaluate((segundaViaRoute) => {
@@ -759,6 +846,31 @@ async function waitForPortalState(page, getNetworkFlags, opts = {}) {
                 return { kind: 'segunda_via' };
             }
 
+            // PrimeNG DynamicDialog error modals (app-modal-erro & app-modal-notificacao)
+            const modalErroTitle = (document.querySelector('app-header-erro .header__icone-texto span')?.textContent || '').trim();
+            const modalErroDetail = (document.querySelector('app-modal-erro p')?.textContent || '').trim();
+            if (modalErroTitle || modalErroDetail) {
+                return {
+                    kind: 'portal_message',
+                    message: [modalErroTitle, modalErroDetail].filter(Boolean).join(': '),
+                };
+            }
+
+            const modalNotifTitle = (document.querySelector('app-modal-notificacao .content-modal__titulo')?.textContent || '').trim();
+            const modalNotifDesc = (document.querySelector('app-modal-notificacao .content-modal__descricao')?.textContent || '').trim();
+            if (modalNotifTitle || modalNotifDesc) {
+                return {
+                    kind: 'portal_message',
+                    message: [modalNotifTitle, modalNotifDesc].filter(Boolean).join(': '),
+                };
+            }
+
+            const genericDialog = document.querySelector('p-dynamicdialog .p-dialog-content, .p-dialog .p-dialog-content');
+            const genericDialogText = (genericDialog?.textContent || '').trim();
+            if (genericDialogText) {
+                return { kind: 'portal_message', message: genericDialogText };
+            }
+
             const pinInput = document.querySelector('div.formulario-pin input[formcontrolname="pin1"], input[formcontrolname="pin1"]');
             if (pinInput) {
                 return { kind: 'pin' };
@@ -769,31 +881,10 @@ async function waitForPortalState(page, getNetworkFlags, opts = {}) {
                 return { kind: 'contato' };
             }
 
-            const toastEl = document.querySelector('.p-toast-message, .p-toast-detail, .mensagem-erro, [role="alert"]');
+            const toastEl = document.querySelector('.p-toast-message, .p-toast-detail, .mensagem-erro, .campos__mensagem-erro, [role="alert"]');
             const toastText = (toastEl?.textContent || '').trim();
             if (toastText) {
-                const lower = toastText.toLowerCase();
-                if (
-                    lower.includes('não possui débito') ||
-                    lower.includes('nao possui debito') ||
-                    lower.includes('nenhum débito') ||
-                    lower.includes('nenhum debito') ||
-                    lower.includes('nenhuma fatura em aberto') ||
-                    lower.includes('nada consta')
-                ) {
-                    return { kind: 'no_debts', message: toastText };
-                }
-                if (
-                    lower.includes('inválid') ||
-                    lower.includes('invalid') ||
-                    lower.includes('incorret') ||
-                    lower.includes('não encontrad') ||
-                    lower.includes('nao encontrad') ||
-                    lower.includes('erro') ||
-                    lower.includes('bloquead')
-                ) {
-                    return { kind: 'error', message: toastText };
-                }
+                return { kind: 'portal_message', message: toastText };
             }
 
             const recaptchaChallenge = document.querySelector('iframe[src*="recaptcha/api2/bframe"]');
@@ -807,11 +898,23 @@ async function waitForPortalState(page, getNetworkFlags, opts = {}) {
                 }
             }
 
-            return null;
+            const btn = document.querySelector('button.botao-consulta');
+            return {
+                kind: 'pending',
+                diagnostics: {
+                    pathname,
+                    btnDisabled: btn ? Boolean(btn.disabled) : null,
+                    hasGrecaptcha: typeof globalThis.grecaptcha?.execute === 'function',
+                },
+            };
             /* eslint-enable no-undef */
         }, CORSAN_SEGUNDA_VIA_ROUTE);
 
-        if (domState) {
+        if (domState?.kind === 'pending') {
+            lastDiagnostics = { ...domState.diagnostics, lastApi: net.lastAegeaApiCall };
+        } else if (domState?.kind === 'portal_message') {
+            return classifyPortalMessage(domState.message);
+        } else if (domState) {
             if (opts.expectPinOrDebitos && domState.kind === 'contato') {
                 // still transitioning from contato -> pin
             } else if (opts.expectDebitosOnly && (domState.kind === 'pin' || domState.kind === 'contato')) {
@@ -819,14 +922,19 @@ async function waitForPortalState(page, getNetworkFlags, opts = {}) {
             } else {
                 return domState;
             }
-        } else if (net.hasDebitosPayload) {
+        }
+
+        if (net.hasDebitosPayload) {
             return { kind: 'segunda_via' };
         }
 
         await sleep(_otpPollConfig.stepPollIntervalMs);
     }
 
-    throw new Error('Tempo esgotado aguardando resposta da Agência Virtual Corsan.');
+    const diagSuffix = lastDiagnostics
+        ? ` [rota=${lastDiagnostics.pathname}, grecaptcha=${lastDiagnostics.hasGrecaptcha}, api=${lastDiagnostics.lastApi ? `${lastDiagnostics.lastApi.pathname}:${lastDiagnostics.lastApi.status}` : 'nenhuma'}]`
+        : '';
+    throw new Error(`Tempo esgotado aguardando resposta da Agência Virtual Corsan.${diagSuffix}`);
 }
 
 async function selectEmailContactAndConfirm(page) {
@@ -888,19 +996,12 @@ async function selectEmailContactAndConfirm(page) {
         ).catch(() => {});
     }
 
-    if (typeof page.click === 'function') {
-        await page.click('#botao-escolher-contato-confirmar').catch(async () => {
-            await page.evaluate(() => {
-                // eslint-disable-next-line no-undef
-                document.querySelector('#botao-escolher-contato-confirmar')?.click();
-            });
-        });
-    } else {
-        await page.evaluate(() => {
-            // eslint-disable-next-line no-undef
-            document.querySelector('#botao-escolher-contato-confirmar')?.click();
-        });
-    }
+    await page.evaluate(() => {
+        // eslint-disable-next-line no-undef
+        const btn = document.querySelector('div.formulario-contato #botao-escolher-contato-confirmar, #botao-escolher-contato-confirmar');
+        btn?.scrollIntoView?.({ block: 'center' });
+        btn?.click();
+    });
 }
 
 async function submitPinCode(page, code) {
@@ -950,19 +1051,12 @@ async function submitPinCode(page, code) {
         ).catch(() => {});
     }
 
-    if (typeof page.click === 'function') {
-        await page.click('#botao-escolher-contato-confirmar').catch(async () => {
-            await page.evaluate(() => {
-                // eslint-disable-next-line no-undef
-                document.querySelector('div.formulario-pin #botao-escolher-contato-confirmar, #botao-escolher-contato-confirmar')?.click();
-            });
-        });
-    } else {
-        await page.evaluate(() => {
-            // eslint-disable-next-line no-undef
-            document.querySelector('div.formulario-pin #botao-escolher-contato-confirmar, #botao-escolher-contato-confirmar')?.click();
-        });
-    }
+    await page.evaluate(() => {
+        // eslint-disable-next-line no-undef
+        const btn = document.querySelector('div.formulario-pin #botao-escolher-contato-confirmar, #botao-escolher-contato-confirmar');
+        btn?.scrollIntoView?.({ block: 'center' });
+        btn?.click();
+    });
 }
 
 async function captureAndSaveSessionToken(page, accountKey, cpfDigits) {

@@ -247,10 +247,12 @@ function createMockPortalPage() {
                 return;
             }
             if (scenario.errorToast) {
-                const toast = doc.createElement('div');
-                toast.className = 'p-toast-detail';
-                toast.textContent = scenario.errorToast;
-                doc.body.appendChild(toast);
+                const modal = doc.createElement('p-dynamicdialog');
+                modal.innerHTML = `
+                    <app-header-erro><div class="header__icone-texto"><span>Atenção</span></div></app-header-erro>
+                    <app-modal-erro><p>${scenario.errorToast}</p></app-modal-erro>
+                `;
+                doc.body.appendChild(modal);
                 return;
             }
 
@@ -462,16 +464,19 @@ function makeOtpEmailMessage(id, html, internalDateMs = Date.now()) {
 // Security & URL / JWT helpers
 // ---------------------------------------------------------------------------
 describe('corsanEmailParser security & token helpers', () => {
-    test('allows only approved HTTPS portal, API, and reCAPTCHA hosts', () => {
+    test('allows public HTTPS portal, Firebase, and reCAPTCHA hosts while blocking unsafe or analytics URLs', () => {
         expect(isAllowedPortalUrl('https://cliente.corsan.com.br/entrar')).toBe(true);
         expect(isAllowedPortalUrl('https://api.aegea.com.br/external/agencia-virtual/app/v1/publico/cliente/contatos')).toBe(true);
+        expect(isAllowedPortalUrl('https://firebaseinstallations.googleapis.com/v1/projects/agenciavirtual-433c9/installations')).toBe(true);
         expect(isAllowedPortalUrl('https://www.google.com/recaptcha/api.js')).toBe(true);
         expect(isAllowedPortalUrl('https://www.gstatic.com/recaptcha/releases/v1/recaptcha__pt_br.js')).toBe(true);
 
         expect(isAllowedPortalUrl('http://cliente.corsan.com.br/entrar')).toBe(false);
         expect(isAllowedPortalUrl('https://cliente.corsan.com.br:8443/entrar')).toBe(false);
-        expect(isAllowedPortalUrl('https://cliente.corsan.com.br.attacker.example/entrar')).toBe(false);
+        expect(isAllowedPortalUrl('https://www.googletagmanager.com/gtm.js')).toBe(false);
+        expect(isAllowedPortalUrl('https://aegea.my.site.com/chat')).toBe(false);
         expect(isAllowedPortalUrl('https://127.0.0.1/entrar')).toBe(false);
+        expect(isAllowedPortalUrl('https://169.254.169.254/latest/meta-data')).toBe(false);
     });
 
     test('validates JWT expiration and CPF external_id for tokenSegundaViaRapida', () => {
@@ -773,5 +778,14 @@ describe('corsanEmailParser.fetch & testConnector (Portal + 2FA)', () => {
         expect(okEmpty.success).toBe(true);
         expect(okEmpty.parsed).toEqual([]);
         expect(okEmpty.message).toContain('concluído com sucesso');
+
+        _portalScenario.noDebtsToast = false;
+        _portalScenario.errorToast = 'CPF/CNPJ não vinculado à matrícula informada.';
+        await expect(testConnector({
+            address: 'naoresponda@corsan.com.br',
+            subject: 'Código',
+            cpf: '12345678901',
+            matricula: '654321',
+        })).rejects.toThrow('CPF/CNPJ não vinculado à matrícula informada.');
     });
 });
