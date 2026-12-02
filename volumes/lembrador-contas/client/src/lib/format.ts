@@ -1,3 +1,5 @@
+import type { ActiveBillItem } from '../types';
+
 const MONTH_SHORT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const MONTH_FULL = [
   'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -19,12 +21,18 @@ export function formatCurrencyFull(value: number | null | undefined): string {
 
 export function parseRefPeriod(ref: string): { month: number; year: number; key: number } | null {
   if (!ref) return null;
-  const parts = ref.split('/');
+  const parts = ref.trim().split('/');
   if (parts.length !== 2) return null;
   const month = Number(parts[0]);
   const year = Number(parts[1]);
   if (!month || !year || month < 1 || month > 12) return null;
   return { month, year, key: year * 12 + (month - 1) };
+}
+
+export function normalizeRefPeriod(ref: string): string {
+  const p = parseRefPeriod(ref);
+  if (!p) return (ref || '').trim();
+  return `${String(p.month).padStart(2, '0')}/${p.year}`;
 }
 
 export function formatPeriodShort(ref: string): string {
@@ -42,6 +50,87 @@ export function formatPeriodLong(ref: string): string {
 export function currentRefPeriod(): string {
   const now = new Date();
   return `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+}
+
+export function shiftRefPeriod(ref: string, deltaMonths: number): string {
+  const base = parseRefPeriod(ref) || parseRefPeriod(currentRefPeriod())!;
+  const nextKey = base.key + deltaMonths;
+  const year = Math.floor(nextKey / 12);
+  const month0 = ((nextKey % 12) + 12) % 12;
+  return `${String(month0 + 1).padStart(2, '0')}/${year}`;
+}
+
+export function refPeriodToMonthInput(ref: string): string {
+  const p = parseRefPeriod(ref);
+  if (!p) return '';
+  return `${p.year}-${String(p.month).padStart(2, '0')}`;
+}
+
+export function monthInputToRefPeriod(ym: string): string | null {
+  if (!ym) return null;
+  const parts = ym.split('-');
+  if (parts.length !== 2) return null;
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  if (!year || !month || month < 1 || month > 12) return null;
+  return `${String(month).padStart(2, '0')}/${year}`;
+}
+
+export interface PeriodEntry {
+  ref: string;
+  key: number;
+  unpaid: number;
+  total: number;
+  count: number;
+}
+
+export function buildChronologicalPeriods(
+  activeBills: ActiveBillItem[],
+  scopeUserId: string = 'ALL',
+  selectedPeriod: string = 'ALL',
+  curPeriod: string = currentRefPeriod()
+): PeriodEntry[] {
+  const map = new Map<string, PeriodEntry>();
+  const cur = normalizeRefPeriod(curPeriod);
+  const prev = shiftRefPeriod(cur, -1);
+
+  const ensurePeriod = (ref: string) => {
+    const parsed = parseRefPeriod(ref);
+    if (!parsed) return null;
+    const normalized = `${String(parsed.month).padStart(2, '0')}/${parsed.year}`;
+    if (!map.has(normalized)) {
+      map.set(normalized, {
+        ref: normalized,
+        key: parsed.key,
+        unpaid: 0,
+        total: 0,
+        count: 0,
+      });
+    }
+    return map.get(normalized)!;
+  };
+
+  ensurePeriod(prev);
+  ensurePeriod(cur);
+
+  if (selectedPeriod && selectedPeriod !== 'ALL') {
+    ensurePeriod(selectedPeriod);
+  }
+
+  for (const b of activeBills) {
+    const entry = ensurePeriod(b.referencePeriod);
+    if (!entry) continue;
+    if (scopeUserId !== 'ALL' && !b.users.includes(scopeUserId)) continue;
+    const share =
+      scopeUserId === 'ALL'
+        ? b.value ?? 0
+        : (b.value ?? 0) / Math.max(b.users.length, 1);
+    entry.total += share;
+    entry.count += 1;
+    if (b.status !== 'PAID') entry.unpaid += share;
+  }
+
+  return Array.from(map.values()).sort((a, b) => a.key - b.key);
 }
 
 export function formatDueDayMonth(isoDate: string | null): string {

@@ -6,6 +6,13 @@ import app from '../app.js';
 import { mockData, resetMockData } from './setup.js';
 import { extractPaymentCodesFromPDF } from '../parser/corsanEmailParser.js';
 import { extractPaymentCodesFromHTML } from '../parser/cpflEmailParser.js';
+import {
+    buildChronologicalPeriods,
+    shiftRefPeriod,
+    normalizeRefPeriod,
+    refPeriodToMonthInput,
+    monthInputToRefPeriod,
+} from '../../client/src/lib/format.ts';
 
 let server;
 let baseUrl;
@@ -257,5 +264,48 @@ describe('Household Wallet API v1 & SPA', () => {
         expect(body.email.cpf).toBe('12345678901');
         expect(body.email.matricula).toBe('654321');
         expect(body.email.dataParser).toBe('CORSAN_EMAIL');
+    });
+
+    test('GET /api/bootstrap normalizes single-digit referencePeriod months to MM/YYYY', async () => {
+        mockData.activeBills.push({
+            _id: '507f1f77bcf86cd799439099',
+            name: 'Energia Setembro',
+            value: 180,
+            status: 'PAID',
+            paymentType: 'PIX',
+            referencePeriod: '9/2026',
+            users: [],
+        });
+
+        const res = await fetch(`${baseUrl}/api/bootstrap`);
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.activeBills[0].referencePeriod).toBe('09/2026');
+    });
+
+    test('Period helpers order past periods before current/future and preserve past months across user scopes', () => {
+        expect(shiftRefPeriod('01/2026', -1)).toBe('12/2025');
+        expect(shiftRefPeriod('12/2026', 1)).toBe('01/2027');
+        expect(normalizeRefPeriod('9/2026')).toBe('09/2026');
+        expect(refPeriodToMonthInput('09/2026')).toBe('2026-09');
+        expect(monthInputToRefPeriod('2026-09')).toBe('09/2026');
+
+        const sampleBills = [
+            { _id: '1', name: 'Parcela 5', value: 100, status: 'UNPAID', paymentType: 'PIX', referencePeriod: '03/2027', users: ['u1'] },
+            { _id: '2', name: 'Luz Set', value: 220, status: 'PAID', paymentType: 'PIX', referencePeriod: '9/2026', users: ['u2'] },
+            { _id: '3', name: 'Luz Dez', value: 250, status: 'UNPAID', paymentType: 'PIX', referencePeriod: '12/2026', users: ['u1'] },
+        ];
+
+        // Scoped to u1, while viewing an arbitrary past period 06/2026, with current period 12/2026
+        const periods = buildChronologicalPeriods(sampleBills, 'u1', '06/2026', '12/2026');
+        expect(periods.map(p => p.ref)).toEqual([
+            '06/2026', // arbitrary navigated past period
+            '09/2026', // historical period from u2 (kept visible even when scoped to u1)
+            '11/2026', // previous month always included
+            '12/2026', // current month
+            '03/2027', // future installment month on the right
+        ]);
+        expect(periods.find(p => p.ref === '09/2026').count).toBe(0);
+        expect(periods.find(p => p.ref === '12/2026').unpaid).toBe(250);
     });
 });

@@ -14,14 +14,17 @@ import type { ActiveBillItem, ResidentUser } from '../types';
 import {
   formatBRL,
   formatPeriodLong,
+  normalizeRefPeriod,
   getInitials,
   getAvatarGradient,
 } from '../lib/format';
+import { PeriodNavigator } from '../components/PeriodNavigator';
 
 interface HouseholdViewProps {
   activeBills: ActiveBillItem[];
   users: ResidentUser[];
   selectedPeriod: string;
+  onSelectPeriod: (period: string) => void;
   isAdmin: boolean;
   onSaveUser: (
     payload: { name: string; email: string; admin: boolean; status: 'ACTIVE' | 'INACTIVE' },
@@ -35,6 +38,7 @@ export const HouseholdView: React.FC<HouseholdViewProps> = ({
   activeBills,
   users,
   selectedPeriod,
+  onSelectPeriod,
   isAdmin,
   onSaveUser,
   onDeleteUser,
@@ -50,12 +54,17 @@ export const HouseholdView: React.FC<HouseholdViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const normalizedSelectedPeriod =
+    selectedPeriod === 'ALL' ? 'ALL' : normalizeRefPeriod(selectedPeriod);
+
   const periodBills = useMemo(
     () =>
       activeBills.filter(b =>
-        selectedPeriod === 'ALL' ? true : b.referencePeriod === selectedPeriod
+        normalizedSelectedPeriod === 'ALL'
+          ? true
+          : normalizeRefPeriod(b.referencePeriod) === normalizedSelectedPeriod
       ),
-    [activeBills, selectedPeriod]
+    [activeBills, normalizedSelectedPeriod]
   );
 
   const cards = useMemo(() => {
@@ -210,6 +219,15 @@ export const HouseholdView: React.FC<HouseholdViewProps> = ({
             Adicionar Morador
           </button>
         )}
+      </div>
+
+      {/* Period Navigator for Household Split */}
+      <div className="p-3 rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)]">
+        <PeriodNavigator
+          activeBills={activeBills}
+          selectedPeriod={normalizedSelectedPeriod}
+          onSelectPeriod={onSelectPeriod}
+        />
       </div>
 
       {/* Resident Split Cards */}

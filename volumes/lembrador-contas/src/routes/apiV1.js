@@ -178,9 +178,20 @@ const requireApiAdmin = asyncHandler(async function (req, res, next) {
     next();
 });
 
+function normalizeReferencePeriod(refPeriod) {
+    if (!refPeriod || typeof refPeriod !== 'string') return '';
+    const trimmed = refPeriod.trim();
+    const match = /^(\d{1,2})\/(\d{4})$/.exec(trimmed);
+    if (!match) return trimmed;
+    const month = Number(match[1]);
+    const year = Number(match[2]);
+    if (month < 1 || month > 12) return trimmed;
+    return `${String(month).padStart(2, '0')}/${year}`;
+}
+
 function periodToSortKey(refPeriod) {
     if (!refPeriod || typeof refPeriod !== 'string') return 0;
-    const parts = refPeriod.split('/');
+    const parts = refPeriod.trim().split('/');
     if (parts.length !== 2) return 0;
     const month = Number(parts[0]);
     const year = Number(parts[1]);
@@ -216,7 +227,7 @@ function serializeActiveBill(bill, prevValueMap = new Map(), configuredBillsByNa
         icon: bill.icon || configured?.icon || '',
         status: bill.status || 'UNPAID',
         paymentType: bill.paymentType || 'PIX',
-        referencePeriod: bill.referencePeriod || '',
+        referencePeriod: normalizeReferencePeriod(bill.referencePeriod),
         valueSourceType: bill.valueSourceType || configured?.valueSourceType || 'TABLE',
         attachmentFilename,
         hasPdf,
@@ -454,7 +465,7 @@ router.post('/active-bills', requireApiAdmin, asyncHandler(async function (req, 
         icon: String(req.body?.icon || '').trim(),
         status,
         paymentType: ['PIX', 'DINHEIRO'].includes(req.body?.paymentType) ? req.body.paymentType : 'PIX',
-        referencePeriod: String(req.body?.referencePeriod || defaultPeriod).trim(),
+        referencePeriod: normalizeReferencePeriod(String(req.body?.referencePeriod || defaultPeriod)),
         pixCode: String(req.body?.pixCode || '').trim(),
         barcode: String(req.body?.barcode || '').trim(),
         notes: String(req.body?.notes || '').trim(),
@@ -499,7 +510,7 @@ router.patch('/active-bills/:id', requireApiAdmin, asyncHandler(async function (
         updates.paymentType = req.body.paymentType;
     }
     if (req.body.referencePeriod !== undefined) {
-        updates.referencePeriod = String(req.body.referencePeriod).trim();
+        updates.referencePeriod = normalizeReferencePeriod(String(req.body.referencePeriod));
     }
     if (req.body.pixCode !== undefined) updates.pixCode = String(req.body.pixCode).trim();
     if (req.body.barcode !== undefined) updates.barcode = String(req.body.barcode).trim();
@@ -968,6 +979,7 @@ router.post('/emails/:id/test', requireApiAdmin, asyncHandler(async function (re
         const parsed = await parser.parseEmailData(message);
         res.json({ success: Boolean(parsed), parsed });
     } catch (err) {
+        logger.error({ err, emailId: id, dataParser: email.dataParser }, 'Failed to test email connector');
         res.status(502).json({ success: false, error: err.message || 'Falha ao testar conector.' });
     }
 }));

@@ -305,15 +305,24 @@ export const App: React.FC = () => {
     await refreshData();
   };
 
-  const handleTriggerSync = () => {
+  const handleTriggerSync = (targetPeriod?: string) => {
     if (syncRunning) return;
     setSyncOpen(true);
     setSyncRunning(true);
     setSyncEvents([]);
 
+    const parsedTarget =
+      targetPeriod && targetPeriod !== 'ALL' ? parseRefPeriod(targetPeriod) : null;
+    const explicitPeriods = parsedTarget
+      ? [{ month: parsedTarget.month - 1, year: parsedTarget.year }]
+      : null;
+
     if (typeof EventSource !== 'undefined') {
       syncEventSourceRef.current?.close();
-      const es = new EventSource('/api/sync/stream');
+      const streamUrl = explicitPeriods
+        ? `/api/sync/stream?periods=${encodeURIComponent(JSON.stringify(explicitPeriods))}`
+        : '/api/sync/stream';
+      const es = new EventSource(streamUrl);
       syncEventSourceRef.current = es;
       es.onmessage = ev => {
         try {
@@ -336,7 +345,10 @@ export const App: React.FC = () => {
         refreshData();
       };
     } else {
-      apiFetch('/api/sync', { method: 'POST' })
+      apiFetch('/api/sync', {
+        method: 'POST',
+        body: explicitPeriods ? JSON.stringify({ periods: explicitPeriods }) : undefined,
+      })
         .then(() => {
           setSyncEvents([{ stage: 'completed', processedCount: 0 }]);
         })
@@ -535,6 +547,7 @@ export const App: React.FC = () => {
               activeBills={activeBills}
               users={users}
               selectedPeriod={selectedPeriod}
+              onSelectPeriod={setSelectedPeriod}
               isAdmin={isAdmin}
               onSaveUser={handleSaveUser}
               onDeleteUser={handleDeleteUser}

@@ -18,7 +18,7 @@ import {
 import type { ActiveBillItem, ResidentUser } from '../types';
 import {
   formatBRL,
-  parseRefPeriod,
+  normalizeRefPeriod,
   formatPeriodShort,
   formatPeriodLong,
   formatDueDayMonth,
@@ -26,8 +26,8 @@ import {
   computeBillUrgency,
   getInitials,
   getAvatarGradient,
-  currentRefPeriod,
 } from '../lib/format';
+import { PeriodNavigator } from '../components/PeriodNavigator';
 
 interface WalletViewProps {
   activeBills: ActiveBillItem[];
@@ -39,7 +39,7 @@ interface WalletViewProps {
   onSelectScopeUser: (uid: string) => void;
   isAdmin: boolean;
   syncing: boolean;
-  onSync: () => void;
+  onSync: (targetPeriod?: string) => void;
   onTogglePaid: (bill: ActiveBillItem) => Promise<void>;
   onOpenBill: (bill: ActiveBillItem) => void;
   onNewBill: () => void;
@@ -75,39 +75,6 @@ export const WalletView: React.FC<WalletViewProps> = ({
     [users, scopeUserId]
   );
 
-  // Build ordered list of available periods (plus current month if none)
-  const periods = useMemo(() => {
-    const map = new Map<string, { ref: string; key: number; unpaid: number; total: number }>();
-    const cur = currentRefPeriod();
-    const curParsed = parseRefPeriod(cur)!;
-    map.set(cur, { ref: cur, key: curParsed.key, unpaid: 0, total: 0 });
-
-    for (const b of activeBills) {
-      if (scopeUserId !== 'ALL' && !b.users.includes(scopeUserId)) continue;
-      const p = parseRefPeriod(b.referencePeriod);
-      if (!p) continue;
-      if (!map.has(b.referencePeriod)) {
-        map.set(b.referencePeriod, { ref: b.referencePeriod, key: p.key, unpaid: 0, total: 0 });
-      }
-      const entry = map.get(b.referencePeriod)!;
-      const share =
-        scopeUserId === 'ALL'
-          ? b.value ?? 0
-          : (b.value ?? 0) / Math.max(b.users.length, 1);
-      entry.total += share;
-      if (b.status !== 'PAID') entry.unpaid += share;
-    }
-
-    return Array.from(map.values()).sort((a, b) => {
-      const aIsCurrentOrFuture = a.key >= curParsed.key;
-      const bIsCurrentOrFuture = b.key >= curParsed.key;
-      if (aIsCurrentOrFuture && bIsCurrentOrFuture) return a.key - b.key;
-      if (aIsCurrentOrFuture) return -1;
-      if (bIsCurrentOrFuture) return 1;
-      return b.key - a.key;
-    });
-  }, [activeBills, scopeUserId]);
-
   const effectiveAmount = (bill: ActiveBillItem): number => {
     const raw = bill.value ?? 0;
     if (scopeUserId === 'ALL') return raw;
@@ -115,11 +82,27 @@ export const WalletView: React.FC<WalletViewProps> = ({
     return raw / Math.max(bill.users.length, 1);
   };
 
+  const normalizedSelectedPeriod =
+    selectedPeriod === 'ALL' ? 'ALL' : normalizeRefPeriod(selectedPeriod);
+
+  // Total bills in the house for the selected period (used to inform scoped users when bills exist for other residents)
+  const housePeriodCount = useMemo(() => {
+    if (normalizedSelectedPeriod === 'ALL') return activeBills.length;
+    return activeBills.filter(
+      b => normalizeRefPeriod(b.referencePeriod) === normalizedSelectedPeriod
+    ).length;
+  }, [activeBills, normalizedSelectedPeriod]);
+
   // Scoped bills for selected period
   const periodBills = useMemo(() => {
     return activeBills
       .filter(b => {
-        if (selectedPeriod !== 'ALL' && b.referencePeriod !== selectedPeriod) return false;
+        if (
+          normalizedSelectedPeriod !== 'ALL' &&
+          normalizeRefPeriod(b.referencePeriod) !== normalizedSelectedPeriod
+        ) {
+          return false;
+        }
         if (scopeUserId !== 'ALL' && !b.users.includes(scopeUserId)) return false;
         return true;
       })
@@ -130,7 +113,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
         const dbTime = b.dueDate ? new Date(b.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
         return da - dbTime || a.name.localeCompare(b.name);
       });
-  }, [activeBills, selectedPeriod, scopeUserId]);
+  }, [activeBills, normalizedSelectedPeriod, scopeUserId]);
 
   // Metrics for Atmospheric Hero
   const metrics = useMemo(() => {
@@ -288,7 +271,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={onSync}
+              onClick={() => onSync()}
               disabled={syncing}
               className="px-3.5 py-2 rounded-full bg-[var(--wallet-surface)] border border-[var(--wallet-border-strong)] hover:border-violet-400 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
               title="Sincronizar faturas (Gmail, APIs e Tabelas)"
@@ -312,53 +295,16 @@ export const WalletView: React.FC<WalletViewProps> = ({
       <div
         className={`rounded-3xl bg-gradient-to-br ${heroGradient} border p-5 md:p-6 shadow-xl space-y-5 transition-colors duration-500`}
       >
-        {/* Horizontal Month Scrubber */}
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-          {periods.map(p => {
-            const active = selectedPeriod === p.ref;
-            const isAllPaid = p.total > 0 && p.unpaid <= 0.009;
-            return (
-              <button
-                key={p.ref}
-                type="button"
-                onClick={() => {
-                  onSelectPeriod(p.ref);
-                  setSelectedDay(null);
-                }}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 shrink-0 transition cursor-pointer ${
-                  active
-                    ? 'bg-[var(--wallet-text)] text-[var(--wallet-bg)] shadow-md'
-                    : 'bg-[var(--wallet-surface)]/80 border border-[var(--wallet-border)] text-[var(--wallet-muted)] hover:text-[var(--wallet-text)]'
-                }`}
-              >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    isAllPaid
-                      ? 'bg-emerald-400'
-                      : p.total === 0
-                      ? 'bg-slate-400/50'
-                      : 'bg-violet-400'
-                  }`}
-                />
-                {formatPeriodShort(p.ref)}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => {
-              onSelectPeriod('ALL');
-              setSelectedDay(null);
-            }}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition cursor-pointer ${
-              selectedPeriod === 'ALL'
-                ? 'bg-[var(--wallet-text)] text-[var(--wallet-bg)] shadow-md'
-                : 'bg-[var(--wallet-surface)]/80 border border-[var(--wallet-border)] text-[var(--wallet-muted)] hover:text-[var(--wallet-text)]'
-            }`}
-          >
-            Todos
-          </button>
-        </div>
+        {/* Chronological Period Navigator with Prev/Next & Month Picker */}
+        <PeriodNavigator
+          activeBills={activeBills}
+          selectedPeriod={normalizedSelectedPeriod}
+          scopeUserId={scopeUserId}
+          onSelectPeriod={p => {
+            onSelectPeriod(p);
+            setSelectedDay(null);
+          }}
+        />
 
         {/* Main Balance & Guided Pay CTA */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-5">
@@ -529,6 +475,8 @@ export const WalletView: React.FC<WalletViewProps> = ({
           <h3 className="text-base font-bold">
             {configuredCount === 0
               ? 'Comece cadastrando suas contas recorrentes'
+              : periodBills.length === 0 && scopeUserId !== 'ALL' && housePeriodCount > 0
+              ? 'Nenhuma fatura vinculada a este morador neste período'
               : periodBills.length === 0
               ? 'Nenhuma fatura processada neste período'
               : 'Nenhuma fatura corresponde ao filtro atual'}
@@ -536,26 +484,47 @@ export const WalletView: React.FC<WalletViewProps> = ({
           <p className="text-xs text-[var(--wallet-muted)] max-w-md mx-auto">
             {configuredCount === 0
               ? 'Adicione suas contas de luz, água, internet ou compras parceladas na aba Catálogo ou crie um lançamento avulso agora.'
-              : 'Clique em Atualizar para buscar automaticamente valores das Tabelas, Gmail (CPFL/CORSAN) e APIs.'}
+              : periodBills.length === 0 && scopeUserId !== 'ALL' && housePeriodCount > 0
+              ? `Existem ${housePeriodCount} fatura(s) registradas na Casa Inteira em ${
+                  normalizedSelectedPeriod === 'ALL'
+                    ? 'todos os períodos'
+                    : formatPeriodLong(normalizedSelectedPeriod)
+                }.`
+              : 'Clique para buscar valores das Tabelas, Gmail (CPFL/CORSAN) e APIs ou adicione um lançamento manual.'}
           </p>
-          {isAdmin && (
-            <div className="flex items-center justify-center gap-2.5 pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+            {periodBills.length === 0 && scopeUserId !== 'ALL' && housePeriodCount > 0 && (
               <button
                 type="button"
-                onClick={onSync}
+                onClick={() => onSelectScopeUser('ALL')}
                 className="px-4 py-2.5 rounded-2xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold cursor-pointer"
               >
-                ↻ Processar faturas agora
+                Ver Casa Inteira ({housePeriodCount})
               </button>
-              <button
-                type="button"
-                onClick={onNewBill}
-                className="px-4 py-2.5 rounded-2xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-xs font-bold cursor-pointer"
-              >
-                + Lançamento manual
-              </button>
-            </div>
-          )}
+            )}
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSync(normalizedSelectedPeriod !== 'ALL' ? normalizedSelectedPeriod : undefined)
+                  }
+                  className="px-4 py-2.5 rounded-2xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold cursor-pointer"
+                >
+                  {normalizedSelectedPeriod !== 'ALL'
+                    ? `↻ Processar ${formatPeriodShort(normalizedSelectedPeriod)}`
+                    : '↻ Processar faturas agora'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onNewBill}
+                  className="px-4 py-2.5 rounded-2xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-xs font-bold cursor-pointer"
+                >
+                  + Lançamento manual
+                </button>
+              </>
+            )}
+          </div>
         </div>
       ) : (
         <div className="space-y-2.5">
