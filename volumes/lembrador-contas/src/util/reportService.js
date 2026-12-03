@@ -13,6 +13,24 @@ const DEFAULT_PAYMENT_LABELS = {
     DINHEIRO: 'Dinheiro',
 };
 
+const REPORT_MODE_LABELS = {
+    simplified: 'Simplificado',
+    detailed: 'Detalhado',
+};
+
+/**
+ * Normalizes a report detail mode into `'simplified'` or `'detailed'`.
+ */
+export function normalizeReportMode(rawMode) {
+    if (typeof rawMode === 'string') {
+        const normalized = rawMode.trim().toLowerCase();
+        if (normalized === 'simplified' || normalized === 'simplificado') {
+            return 'simplified';
+        }
+    }
+    return 'detailed';
+}
+
 /**
  * Parses a period string in either `YYYY-MM` (HTML month input) or `MM/YYYY` (ActiveBill.referencePeriod)
  * into a normalized descriptor.
@@ -145,6 +163,8 @@ export function buildBillReport({
         endParsed = tmp;
     }
 
+    const mode = normalizeReportMode(filters.mode);
+
     const normalizedFilters = {
         userId: requestedUserId,
         userName: requestedUserId === 'ALL'
@@ -154,6 +174,8 @@ export function buildBillReport({
         endPeriod: endParsed ? endParsed.inputValue : '',
         startLabel: startParsed ? startParsed.formatted : null,
         endLabel: endParsed ? endParsed.formatted : null,
+        mode,
+        modeLabel: REPORT_MODE_LABELS[mode],
     };
 
     const monthsMap = new Map();
@@ -378,37 +400,61 @@ function formatCsvNumber(value) {
 
 /**
  * Serializes a report into a UTF-8 BOM CSV string using `;` delimiter for Brazilian spreadsheet compatibility.
+ * Supports `detailed` (bill-by-bill + user breakdown) and `simplified` (monthly summary + user breakdown).
  */
-export function generateReportCsv(report) {
+export function generateReportCsv(report, { mode } = {}) {
+    const resolvedMode = normalizeReportMode(mode ?? report?.filters?.mode);
     const lines = [];
 
-    const headers = [
-        'Período',
-        'Conta',
-        'Vencimento',
-        'Forma de Pagamento',
-        'Situação',
-        'Usuários',
-        'Qtd. Usuários',
-        'Valor Integral (R$)',
-        'Valor Considerado / Rateio (R$)',
-    ];
-    lines.push(headers.map(escapeCsvCell).join(';'));
+    if (resolvedMode === 'simplified') {
+        const headers = [
+            'Período',
+            'Qtd. Contas',
+            'Pago (R$)',
+            'Pendente (R$)',
+            'Total (R$)',
+        ];
+        lines.push(headers.map(escapeCsvCell).join(';'));
 
-    for (const monthGroup of report.months) {
-        for (const bill of monthGroup.bills) {
+        for (const monthGroup of report.months) {
             const row = [
                 monthGroup.month,
-                bill.name,
-                bill.formattedDueDate === '—' ? '' : bill.formattedDueDate,
-                bill.paymentTypeLabel,
-                bill.statusLabel,
-                bill.userNames.length > 0 ? bill.userNames.join(', ') : 'Sem usuário vinculado',
-                bill.userCount || 0,
-                formatCsvNumber(bill.fullValue),
-                formatCsvNumber(bill.effectiveValue),
+                monthGroup.billCount,
+                formatCsvNumber(monthGroup.paidValue),
+                formatCsvNumber(monthGroup.unpaidValue),
+                formatCsvNumber(monthGroup.totalValue),
             ];
             lines.push(row.map(escapeCsvCell).join(';'));
+        }
+    } else {
+        const headers = [
+            'Período',
+            'Conta',
+            'Vencimento',
+            'Forma de Pagamento',
+            'Situação',
+            'Usuários',
+            'Qtd. Usuários',
+            'Valor Integral (R$)',
+            'Valor Considerado / Rateio (R$)',
+        ];
+        lines.push(headers.map(escapeCsvCell).join(';'));
+
+        for (const monthGroup of report.months) {
+            for (const bill of monthGroup.bills) {
+                const row = [
+                    monthGroup.month,
+                    bill.name,
+                    bill.formattedDueDate === '—' ? '' : bill.formattedDueDate,
+                    bill.paymentTypeLabel,
+                    bill.statusLabel,
+                    bill.userNames.length > 0 ? bill.userNames.join(', ') : 'Sem usuário vinculado',
+                    bill.userCount || 0,
+                    formatCsvNumber(bill.fullValue),
+                    formatCsvNumber(bill.effectiveValue),
+                ];
+                lines.push(row.map(escapeCsvCell).join(';'));
+            }
         }
     }
 
@@ -448,6 +494,7 @@ export function generateReportCsv(report) {
 }
 
 export default {
+    normalizeReportMode,
     parsePeriodInput,
     resolveBillPeriod,
     formatReferencePeriod,

@@ -158,6 +158,8 @@ export interface SyncProgressEvent {
   message?: string;
 }
 
+export type ReportMode = 'simplified' | 'detailed';
+
 export interface ReportSummaryResponse {
   report: {
     filters: {
@@ -167,6 +169,8 @@ export interface ReportSummaryResponse {
       endPeriod: string;
       startLabel: string | null;
       endLabel: string | null;
+      mode: ReportMode;
+      modeLabel: string;
     };
     summary: {
       totalBills: number;

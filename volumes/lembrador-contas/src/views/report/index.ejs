@@ -41,6 +41,13 @@
                                     <label for="report-end-period">Mês final</label>
                                     <input type="month" class="form-control" id="report-end-period" name="endPeriod" value="<%= report.filters.endPeriod %>">
                                 </div>
+                                <div class="filter-group">
+                                    <label for="report-mode">Tipo</label>
+                                    <select class="form-control" id="report-mode" name="mode">
+                                        <option value="detailed" <%= report.filters.mode !== 'simplified' ? 'selected' : '' %>>Detalhado</option>
+                                        <option value="simplified" <%= report.filters.mode === 'simplified' ? 'selected' : '' %>>Simplificado</option>
+                                    </select>
+                                </div>
                                 <div class="filter-group report-filter-submit">
                                     <label class="d-none d-md-block">&nbsp;</label>
                                     <button type="submit" class="btn btn-primary" id="btn-apply-filters">Gerar relatório</button>
@@ -69,6 +76,7 @@
                             periodDescription = 'Até ' + report.filters.endLabel;
                         }
                         var isConsolidated = report.filters.userId === 'ALL';
+                        var isSimplified = report.filters.mode === 'simplified';
                     %>
 
                     <div class="report-meta-banner">
@@ -76,6 +84,7 @@
                         <div class="report-meta-items">
                             <span><strong>Escopo:</strong> <%= report.filters.userName %></span>
                             <span><strong>Período:</strong> <%= periodDescription %></span>
+                            <span><strong>Tipo:</strong> <%= report.filters.modeLabel || (isSimplified ? 'Simplificado' : 'Detalhado') %></span>
                             <span><strong>Emitido em:</strong> <%= generatedAt.toLocaleString('pt-BR') %></span>
                         </div>
                     </div>
@@ -170,6 +179,40 @@
                             </div>
                         </div>
 
+                        <% if (isSimplified) { %>
+                            <div class="month-block report-section">
+                                <div class="month-header-row mb-3">
+                                    <h2 class="month-title">Resumo Mensal</h2>
+                                    <span class="month-total">
+                                        <%= report.months.length %> mês(es)
+                                    </span>
+                                </div>
+                                <div class="table-responsive">
+                                    <table class="table bill-table report-table mb-0">
+                                        <thead>
+                                            <tr>
+                                                <th>Mês</th>
+                                                <th>Contas</th>
+                                                <th class="text-right">Pago</th>
+                                                <th class="text-right">Pendente</th>
+                                                <th class="text-right">Total</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <% report.months.forEach(function(monthGroup) { %>
+                                                <tr>
+                                                    <td><strong><%= monthGroup.formattedMonth %></strong></td>
+                                                    <td><%= monthGroup.billCount %></td>
+                                                    <td class="text-right report-val-paid">R$ <%= formatCurrencyBR(monthGroup.paidValue) %></td>
+                                                    <td class="text-right report-val-unpaid">R$ <%= formatCurrencyBR(monthGroup.unpaidValue) %></td>
+                                                    <td class="text-right"><strong>R$ <%= formatCurrencyBR(monthGroup.totalValue) %></strong></td>
+                                                </tr>
+                                            <% }) %>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        <% } else { %>
                         <% report.months.forEach(function(monthGroup) { %>
                             <div class="month-block report-month-section">
                                 <div class="month-header-row">
@@ -249,6 +292,7 @@
                                 </div>
                             </div>
                         <% }) %>
+                        <% } %>
                     <% } %>
                 </div>
             </div>
@@ -261,6 +305,7 @@
                     const userSelect = document.getElementById('report-user');
                     const startInput = document.getElementById('report-start-period');
                     const endInput = document.getElementById('report-end-period');
+                    const modeSelect = document.getElementById('report-mode');
                     const exportLink = document.getElementById('btn-export-csv');
 
                     function toMonthValue(date) {
@@ -275,6 +320,7 @@
                         if (userSelect && userSelect.value) params.set('userId', userSelect.value);
                         if (startInput && startInput.value) params.set('startPeriod', startInput.value);
                         if (endInput && endInput.value) params.set('endPeriod', endInput.value);
+                        if (modeSelect && modeSelect.value === 'simplified') params.set('mode', 'simplified');
                         const qs = params.toString();
                         exportLink.setAttribute('href', '/reports/export.csv' + (qs ? '?' + qs : ''));
                     }
@@ -288,6 +334,7 @@
                     if (userSelect) userSelect.addEventListener('change', updateExportHref);
                     if (startInput) startInput.addEventListener('change', updateExportHref);
                     if (endInput) endInput.addEventListener('change', updateExportHref);
+                    if (modeSelect) modeSelect.addEventListener('change', updateExportHref);
 
                     document.querySelectorAll('[data-preset]').forEach(function (btn) {
                         btn.addEventListener('click', function () {

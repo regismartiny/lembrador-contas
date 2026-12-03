@@ -1267,6 +1267,7 @@ router.get('/reports', asyncHandler(async function (req, res) {
             userId,
             startPeriod: req.query.startPeriod ? String(req.query.startPeriod) : '',
             endPeriod: req.query.endPeriod ? String(req.query.endPeriod) : '',
+            mode: req.query.mode ? String(req.query.mode) : 'detailed',
         },
         statusEnum: ActiveBillStatusEnum,
         paymentEnum: PaymentTypeEnum,
@@ -1276,6 +1277,7 @@ router.get('/reports', asyncHandler(async function (req, res) {
     if (userId) params.set('userId', userId);
     if (report.filters.startPeriod) params.set('startPeriod', report.filters.startPeriod);
     if (report.filters.endPeriod) params.set('endPeriod', report.filters.endPeriod);
+    if (report.filters.mode === 'simplified') params.set('mode', 'simplified');
     const qs = params.toString();
 
     res.json({
