@@ -26,11 +26,24 @@ if [ "$deps_changed" -eq 1 ] || ! find "$puppeteer_cache/chrome" -maxdepth 4 -ty
 fi
 
 client_hash_file="dist/client/.build-hash"
+prebuilt_client_dir="/home/bun/.prebuilt-client"
 current_client_hash=$(find client vite.config.js package.json -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | awk '{print $1}')
 
 if [ ! -f "dist/client/index.html" ] || [ ! -f "$client_hash_file" ] || [ "$(cat "$client_hash_file")" != "$current_client_hash" ]; then
-    bun run build:client
-    printf '%s\n' "$current_client_hash" > "$client_hash_file"
+    if [ -f "$prebuilt_client_dir/index.html" ] && [ -f "$prebuilt_client_dir/.build-hash" ] && [ "$(cat "$prebuilt_client_dir/.build-hash")" = "$current_client_hash" ]; then
+        rm -rf dist/client
+        mkdir -p dist
+        cp -R "$prebuilt_client_dir" dist/client
+    elif [ -x "node_modules/.bin/vite" ]; then
+        bun run build:client
+        printf '%s\n' "$current_client_hash" > "$client_hash_file"
+    elif [ -f "dist/client/index.html" ]; then
+        echo "WARNING: client sources changed, but Vite is not installed in production mode. Run 'bun run build:client' or rebuild the Docker image to update dist/client." >&2
+    else
+        echo "ERROR: dist/client/index.html is missing and Vite is not installed in production mode." >&2
+        echo "Run 'bun run build:client' on the host or rebuild the Docker image." >&2
+        exit 1
+    fi
 fi
 
 exec "$@"
