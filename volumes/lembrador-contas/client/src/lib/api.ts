@@ -11,11 +11,21 @@ export function getCsrfToken(): string {
 export class ApiError extends Error {
   status: number;
   authRequired?: boolean;
+  code?: string;
+  closedPeriods?: string[];
 
-  constructor(message: string, status: number, authRequired?: boolean) {
+  constructor(
+    message: string,
+    status: number,
+    authRequired?: boolean,
+    code?: string,
+    closedPeriods?: string[]
+  ) {
     super(message);
     this.status = status;
     this.authRequired = authRequired;
+    this.code = code;
+    this.closedPeriods = closedPeriods;
   }
 }
 
@@ -46,7 +56,9 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     throw new ApiError(
       data?.error || data?.message || `Erro HTTP ${response.status}`,
       response.status,
-      data?.authRequired
+      data?.authRequired,
+      data?.code,
+      Array.isArray(data?.closedPeriods) ? data.closedPeriods : undefined
     );
   }
 

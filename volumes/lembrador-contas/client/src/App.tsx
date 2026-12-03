@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef, lazy, Suspense } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import {
   Wallet,
   Users,
@@ -16,8 +16,17 @@ import type {
   SyncProgressEvent,
 } from './types';
 import { apiFetch, setCsrfToken, ApiError } from './lib/api';
-import { currentRefPeriod, parseRefPeriod } from './lib/format';
+import {
+  currentRefPeriod,
+  parseRefPeriod,
+  normalizeRefPeriod,
+  getBillDisplayPeriod,
+  computeClosedPeriodsSet,
+  formatPeriodShort,
+  formatPeriodLong,
+} from './lib/format';
 import { WalletView } from './views/WalletView';
+import { ClosedPeriodConfirmModal } from './components/ClosedPeriodConfirmModal';
 
 const HouseholdView = lazy(() =>
   import('./views/HouseholdView').then(m => ({ default: m.HouseholdView }))
@@ -95,6 +104,27 @@ export const App: React.FC = () => {
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncRunning, setSyncRunning] = useState(false);
   const [syncEvents, setSyncEvents] = useState<SyncProgressEvent[]>([]);
+
+  // Closed-period admin confirmation modal state
+  const [closedConfirm, setClosedConfirm] = useState<{
+    periods: string[];
+    actionLabel: string;
+    resolve: (confirmed: boolean) => void;
+  } | null>(null);
+
+  const requestClosedPeriodConfirmation = useCallback(
+    (periods: string[], actionLabel: string): Promise<boolean> => {
+      return new Promise(resolve => {
+        setClosedConfirm({ periods, actionLabel, resolve });
+      });
+    },
+    []
+  );
+
+  const closedPeriods = useMemo(() => {
+    const computed = computeClosedPeriodsSet(data?.activeBills || []);
+    return computed;
+  }, [data?.activeBills]);
 
   // Toast feedback & cleanup refs
   const [toast, setToast] = useState<string | null>(null);
@@ -194,10 +224,33 @@ export const App: React.FC = () => {
     }
   }, [loadBootstrap]);
 
-  // Optimistic 1-click Pay / Unpay
+  // Optimistic 1-click Pay / Unpay (with closed-period admin confirmation)
   const handleTogglePaid = async (bill: ActiveBillItem) => {
     if (!data) return;
+    const isAdminCurrent = Boolean(
+      session?.authDisabled ||
+        data?.session?.authDisabled ||
+        data?.session?.isAdmin ||
+        session?.isAdmin
+    );
+    const period = getBillDisplayPeriod(bill);
+    const isClosed = Boolean(period && closedPeriods.has(period));
     const nextPaid = bill.status !== 'PAID';
+
+    let confirmClosedPeriod = false;
+    if (isClosed) {
+      if (!isAdminCurrent) {
+        showToast('Período fechado. Apenas administradores podem alterar.');
+        return;
+      }
+      const actionLabel = nextPaid
+        ? `Confirmar pagamento de "${bill.name}"`
+        : `Estornar baixa de "${bill.name}" (reabrir como pendente)`;
+      const confirmed = await requestClosedPeriodConfirmation([period], actionLabel);
+      if (!confirmed) return;
+      confirmClosedPeriod = true;
+    }
+
     const optimisticNow = new Date().toISOString();
     const actor = session?.actorName || 'Admin';
 
@@ -217,13 +270,14 @@ export const App: React.FC = () => {
     });
 
     try {
-      const res = await apiFetch<{ activeBill: ActiveBillItem }>(
-        `/api/active-bills/${bill._id}/toggle-paid`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ paid: nextPaid }),
-        }
-      );
+      const res = await apiFetch<{
+        activeBill: ActiveBillItem;
+        periodClosed?: boolean;
+        period?: string;
+      }>(`/api/active-bills/${bill._id}/toggle-paid`, {
+        method: 'POST',
+        body: JSON.stringify({ paid: nextPaid, confirmClosedPeriod }),
+      });
       setData(cur =>
         cur
           ? {
@@ -234,9 +288,16 @@ export const App: React.FC = () => {
             }
           : cur
       );
-      showToast(
-        nextPaid ? `✓ "${bill.name}" marcada como paga!` : `"${bill.name}" reaberta como pendente.`
-      );
+      if (nextPaid && res.periodClosed && (res.period || period)) {
+        const closedRef = res.period || period;
+        showToast(
+          `Período ${formatPeriodShort(closedRef)} fechado! Todas as contas pagas e protegidas.`
+        );
+      } else {
+        showToast(
+          nextPaid ? `✓ "${bill.name}" marcada como paga!` : `"${bill.name}" reaberta como pendente.`
+        );
+      }
     } catch (err: unknown) {
       setData(cur => (cur ? { ...cur, activeBills: prevBills } : cur));
       showToast(err instanceof Error ? err.message : 'Erro ao atualizar pagamento.');
@@ -246,34 +307,123 @@ export const App: React.FC = () => {
   const handleSaveActiveBill = async (
     payload: Partial<ActiveBillItem> & { name: string },
     existingId?: string
-  ) => {
+  ): Promise<boolean> => {
+    const isAdminCurrent = Boolean(
+      session?.authDisabled ||
+        data?.session?.authDisabled ||
+        data?.session?.isAdmin ||
+        session?.isAdmin
+    );
+    const existing = existingId
+      ? (data?.activeBills || []).find(b => b._id === existingId) || null
+      : null;
+    const existingPeriod = existing ? getBillDisplayPeriod(existing) : '';
+    const targetPeriod = getBillDisplayPeriod({
+      dueDate: payload.dueDate !== undefined ? payload.dueDate : existing?.dueDate ?? null,
+      referencePeriod:
+        payload.referencePeriod !== undefined
+          ? payload.referencePeriod
+          : existing?.referencePeriod ?? '',
+    });
+
+    const affectedClosed = Array.from(
+      new Set([existingPeriod, targetPeriod].filter(p => p && closedPeriods.has(p)))
+    );
+
+    let confirmClosedPeriod = false;
+    if (affectedClosed.length > 0) {
+      if (!isAdminCurrent) {
+        throw new Error('Período fechado. Apenas administradores podem alterar.');
+      }
+      const actionLabel = existingId
+        ? `Salvar alterações na fatura "${payload.name}"`
+        : `Adicionar nova fatura "${payload.name}" em ${formatPeriodLong(targetPeriod)}`;
+      const confirmed = await requestClosedPeriodConfirmation(affectedClosed, actionLabel);
+      if (!confirmed) return false;
+      confirmClosedPeriod = true;
+    }
+
     if (existingId) {
       await apiFetch(`/api/active-bills/${existingId}`, {
         method: 'PATCH',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, confirmClosedPeriod }),
       });
       showToast('Fatura atualizada!');
     } else {
       await apiFetch('/api/active-bills', {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, confirmClosedPeriod }),
       });
-      if (payload.referencePeriod) setSelectedPeriod(payload.referencePeriod);
+      if (targetPeriod) setSelectedPeriod(targetPeriod);
+      else if (payload.referencePeriod) setSelectedPeriod(payload.referencePeriod);
       showToast('Nova fatura adicionada na carteira!');
     }
     await refreshData();
+    return true;
   };
 
-  const handleDeleteActiveBill = async (id: string) => {
-    await apiFetch(`/api/active-bills/${id}`, { method: 'DELETE' });
+  const handleDeleteActiveBill = async (id: string): Promise<boolean> => {
+    const isAdminCurrent = Boolean(
+      session?.authDisabled ||
+        data?.session?.authDisabled ||
+        data?.session?.isAdmin ||
+        session?.isAdmin
+    );
+    const existing = (data?.activeBills || []).find(b => b._id === id) || null;
+    const period = existing ? getBillDisplayPeriod(existing) : '';
+
+    let confirmClosedPeriod = false;
+    if (period && closedPeriods.has(period)) {
+      if (!isAdminCurrent) {
+        showToast('Período fechado. Apenas administradores podem alterar.');
+        return false;
+      }
+      const confirmed = await requestClosedPeriodConfirmation(
+        [period],
+        `Excluir a fatura "${existing?.name || 'selecionada'}"`
+      );
+      if (!confirmed) return false;
+      confirmClosedPeriod = true;
+    }
+
+    const url = confirmClosedPeriod
+      ? `/api/active-bills/${id}?confirmClosedPeriod=true`
+      : `/api/active-bills/${id}`;
+    await apiFetch(url, { method: 'DELETE' });
     showToast('Lançamento removido.');
     await refreshData();
+    return true;
   };
 
   const handleUploadPdf = async (id: string, file: File) => {
+    const isAdminCurrent = Boolean(
+      session?.authDisabled ||
+        data?.session?.authDisabled ||
+        data?.session?.isAdmin ||
+        session?.isAdmin
+    );
+    const existing = (data?.activeBills || []).find(b => b._id === id) || null;
+    const period = existing ? getBillDisplayPeriod(existing) : '';
+
+    let confirmClosedPeriod = false;
+    if (period && closedPeriods.has(period)) {
+      if (!isAdminCurrent) {
+        throw new Error('Período fechado. Apenas administradores podem alterar.');
+      }
+      const confirmed = await requestClosedPeriodConfirmation(
+        [period],
+        `Anexar ou substituir o PDF da fatura "${existing?.name || 'selecionada'}"`
+      );
+      if (!confirmed) return;
+      confirmClosedPeriod = true;
+    }
+
     const fd = new FormData();
     fd.append('pdfFile', file);
-    await apiFetch(`/api/active-bills/${id}/pdf`, {
+    const url = confirmClosedPeriod
+      ? `/api/active-bills/${id}/pdf?confirmClosedPeriod=true`
+      : `/api/active-bills/${id}/pdf`;
+    await apiFetch(url, {
       method: 'POST',
       body: fd,
     });
@@ -281,14 +431,36 @@ export const App: React.FC = () => {
     await refreshData();
   };
 
-  const handleTriggerSync = (targetPeriod?: string) => {
+  const handleTriggerSync = async (targetPeriod?: string) => {
     if (syncRunning) return;
+    const normalizedTarget =
+      targetPeriod && targetPeriod !== 'ALL' ? normalizeRefPeriod(targetPeriod) : null;
+
+    let confirmClosedPeriod = false;
+    if (normalizedTarget && closedPeriods.has(normalizedTarget)) {
+      const isAdminCurrent = Boolean(
+        session?.authDisabled ||
+          data?.session?.authDisabled ||
+          data?.session?.isAdmin ||
+          session?.isAdmin
+      );
+      if (!isAdminCurrent) {
+        showToast('Período fechado. Apenas administradores podem sincronizar.');
+        return;
+      }
+      const confirmed = await requestClosedPeriodConfirmation(
+        [normalizedTarget],
+        `Reprocessar/sincronizar faturas do período fechado ${formatPeriodLong(normalizedTarget)}`
+      );
+      if (!confirmed) return;
+      confirmClosedPeriod = true;
+    }
+
     setSyncOpen(true);
     setSyncRunning(true);
     setSyncEvents([]);
 
-    const parsedTarget =
-      targetPeriod && targetPeriod !== 'ALL' ? parseRefPeriod(targetPeriod) : null;
+    const parsedTarget = normalizedTarget ? parseRefPeriod(normalizedTarget) : null;
     const explicitPeriods = parsedTarget
       ? (() => {
           const prevDate = new Date(parsedTarget.year, parsedTarget.month - 2, 1);
@@ -301,9 +473,11 @@ export const App: React.FC = () => {
 
     if (typeof EventSource !== 'undefined') {
       syncEventSourceRef.current?.close();
-      const streamUrl = explicitPeriods
-        ? `/api/sync/stream?periods=${encodeURIComponent(JSON.stringify(explicitPeriods))}`
-        : '/api/sync/stream';
+      const params = new URLSearchParams();
+      if (explicitPeriods) params.set('periods', JSON.stringify(explicitPeriods));
+      if (confirmClosedPeriod) params.set('confirmClosedPeriod', 'true');
+      const qs = params.toString();
+      const streamUrl = qs ? `/api/sync/stream?${qs}` : '/api/sync/stream';
       const es = new EventSource(streamUrl);
       syncEventSourceRef.current = es;
       es.onmessage = ev => {
@@ -327,9 +501,12 @@ export const App: React.FC = () => {
         refreshData();
       };
     } else {
+      const bodyPayload: Record<string, unknown> = {};
+      if (explicitPeriods) bodyPayload.periods = explicitPeriods;
+      if (confirmClosedPeriod) bodyPayload.confirmClosedPeriod = true;
       apiFetch('/api/sync', {
         method: 'POST',
-        body: explicitPeriods ? JSON.stringify({ periods: explicitPeriods }) : undefined,
+        body: Object.keys(bodyPayload).length > 0 ? JSON.stringify(bodyPayload) : undefined,
       })
         .then(() => {
           setSyncEvents([{ stage: 'completed', processedCount: 0 }]);
@@ -501,6 +678,7 @@ export const App: React.FC = () => {
         {activeTab === 'WALLET' && (
           <WalletView
             activeBills={activeBills}
+            closedPeriods={closedPeriods}
             users={users}
             configuredCount={bills.length}
             selectedPeriod={selectedPeriod}
@@ -527,6 +705,7 @@ export const App: React.FC = () => {
           <Suspense fallback={<ViewFallback />}>
             <HouseholdView
               activeBills={activeBills}
+              closedPeriods={closedPeriods}
               users={users}
               selectedPeriod={selectedPeriod}
               onSelectPeriod={setSelectedPeriod}
@@ -599,6 +778,7 @@ export const App: React.FC = () => {
             bill={selectedBill}
             isNew={creatingBill}
             defaultPeriod={selectedPeriod === 'ALL' ? currentRefPeriod() : selectedPeriod}
+            closedPeriods={closedPeriods}
             users={users}
             availablePdfs={data?.sources.availablePdfs || []}
             isAdmin={isAdmin}
@@ -612,6 +792,24 @@ export const App: React.FC = () => {
             onUploadPdf={handleUploadPdf}
           />
         </Suspense>
+      )}
+
+      {/* Closed Period Admin Confirmation Modal */}
+      {closedConfirm && (
+        <ClosedPeriodConfirmModal
+          periods={closedConfirm.periods}
+          actionLabel={closedConfirm.actionLabel}
+          onCancel={() => {
+            const resolver = closedConfirm.resolve;
+            setClosedConfirm(null);
+            resolver(false);
+          }}
+          onConfirm={() => {
+            const resolver = closedConfirm.resolve;
+            setClosedConfirm(null);
+            resolver(true);
+          }}
+        />
       )}
 
       {/* Guided Pay Flow Modal */}

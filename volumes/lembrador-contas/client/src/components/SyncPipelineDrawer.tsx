@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw, CheckCircle2, AlertCircle, FileText, X } from 'lucide-react';
+import { RefreshCw, CheckCircle2, AlertCircle, FileText, X, Lock } from 'lucide-react';
 import type { SyncProgressEvent } from '../types';
 import { formatBRL } from '../lib/format';
 
@@ -91,6 +91,17 @@ export const SyncPipelineDrawer: React.FC<SyncPipelineDrawerProps> = ({
               </span>
             </div>
           ))}
+        </div>
+      )}
+
+      {completedEvt && (completedEvt.skippedClosedCount ?? 0) > 0 && (
+        <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
+          <Lock className="w-4 h-4 shrink-0" />
+          <span>
+            {completedEvt.skippedClosedCount} atualização(ões) ignorada(s) em{' '}
+            {(completedEvt.skippedClosedPeriods || []).length > 1 ? 'períodos fechados' : 'período fechado'} (
+            {(completedEvt.skippedClosedPeriods || []).join(', ')}) para proteger contas já quitadas.
+          </span>
         </div>
       )}
 

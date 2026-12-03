@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
   MessageCircle,
+  Lock,
 } from 'lucide-react';
 import type { ActiveBillItem, ResidentUser } from '../types';
 import {
@@ -23,6 +24,7 @@ import { PeriodNavigator } from '../components/PeriodNavigator';
 
 interface HouseholdViewProps {
   activeBills: ActiveBillItem[];
+  closedPeriods?: Set<string>;
   users: ResidentUser[];
   selectedPeriod: string;
   onSelectPeriod: (period: string) => void;
@@ -37,6 +39,7 @@ interface HouseholdViewProps {
 
 export const HouseholdView: React.FC<HouseholdViewProps> = ({
   activeBills,
+  closedPeriods,
   users,
   selectedPeriod,
   onSelectPeriod,
@@ -202,7 +205,14 @@ export const HouseholdView: React.FC<HouseholdViewProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-extrabold">Casa & Divisão por Morador</h2>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-xl font-extrabold">Casa & Divisão por Morador</h2>
+            {normalizedSelectedPeriod !== 'ALL' && closedPeriods?.has(normalizedSelectedPeriod) && (
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold inline-flex items-center gap-1">
+                <Lock className="w-3 h-3" /> Período fechado
+              </span>
+            )}
+          </div>
           <p className="text-xs text-[var(--wallet-muted)]">
             {selectedPeriod === 'ALL'
               ? 'Rateio acumulado de todos os períodos'
@@ -226,6 +236,7 @@ export const HouseholdView: React.FC<HouseholdViewProps> = ({
       <div className="p-3 rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)]">
         <PeriodNavigator
           activeBills={activeBills}
+          closedPeriods={closedPeriods}
           selectedPeriod={normalizedSelectedPeriod}
           onSelectPeriod={onSelectPeriod}
         />

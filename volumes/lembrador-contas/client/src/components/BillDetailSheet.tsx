@@ -11,11 +11,14 @@ import {
   Sparkles,
   Clock,
   AlertTriangle,
+  Lock,
 } from 'lucide-react';
 import type { ActiveBillItem, AvailablePdfFile, PaymentType, ResidentUser } from '../types';
 import {
   formatBRL,
   formatDateTime,
+  formatPeriodLong,
+  getBillDisplayPeriod,
   getInitials,
   getAvatarGradient,
   currentRefPeriod,
@@ -25,13 +28,14 @@ interface BillDetailSheetProps {
   bill: ActiveBillItem | null;
   isNew?: boolean;
   defaultPeriod?: string;
+  closedPeriods?: Set<string>;
   users: ResidentUser[];
   availablePdfs: AvailablePdfFile[];
   isAdmin: boolean;
   onClose: () => void;
   onTogglePaid: (bill: ActiveBillItem) => Promise<void>;
-  onSave: (payload: Partial<ActiveBillItem> & { name: string }, existingId?: string) => Promise<void>;
-  onDelete: (id: string) => Promise<void>;
+  onSave: (payload: Partial<ActiveBillItem> & { name: string }, existingId?: string) => Promise<boolean>;
+  onDelete: (id: string) => Promise<boolean>;
   onUploadPdf: (id: string, file: File) => Promise<void>;
 }
 
@@ -39,6 +43,7 @@ export const BillDetailSheet: React.FC<BillDetailSheetProps> = ({
   bill,
   isNew = false,
   defaultPeriod,
+  closedPeriods,
   users,
   availablePdfs,
   isAdmin,
@@ -140,7 +145,7 @@ export const BillDetailSheet: React.FC<BillDetailSheetProps> = ({
         return;
       }
 
-      await onSave(
+      const saved = await onSave(
         {
           name: name.trim(),
           company: company.trim(),
@@ -156,7 +161,7 @@ export const BillDetailSheet: React.FC<BillDetailSheetProps> = ({
         },
         isNew ? undefined : bill?._id
       );
-      onClose();
+      if (saved) onClose();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Erro ao salvar fatura.');
     } finally {
@@ -180,6 +185,15 @@ export const BillDetailSheet: React.FC<BillDetailSheetProps> = ({
   };
 
   const isPaid = bill?.status === 'PAID';
+  const existingPeriod = !isNew && bill ? getBillDisplayPeriod(bill) : '';
+  const draftTargetPeriod = getBillDisplayPeriod({
+    dueDate: dueDateStr ? `${dueDateStr}T12:00:00.000Z` : null,
+    referencePeriod: referencePeriod.trim(),
+  });
+  const activeClosedPeriod =
+    (existingPeriod && closedPeriods?.has(existingPeriod) && existingPeriod) ||
+    (draftTargetPeriod && closedPeriods?.has(draftTargetPeriod) && draftTargetPeriod) ||
+    null;
   const shareCount = Math.max(selectedUsers.length, 1);
   const numericPreview =
     valueStr.trim() !== ''
@@ -269,6 +283,22 @@ export const BillDetailSheet: React.FC<BillDetailSheetProps> = ({
 
         {/* Scrollable Content */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-5">
+          {activeClosedPeriod && (
+            <div className="p-3.5 rounded-2xl bg-amber-500/12 border border-amber-500/35 text-xs text-amber-200 flex items-start gap-2.5">
+              <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-amber-300">
+                  Período fechado ({formatPeriodLong(activeClosedPeriod)})
+                </div>
+                <div className="text-[var(--wallet-muted)] mt-0.5">
+                  {isAdmin
+                    ? 'Todas as contas deste período estão pagas. Qualquer alteração pedirá confirmação de administrador.'
+                    : 'Todas as contas deste período estão pagas e protegidas. Apenas administradores podem editar.'}
+                </div>
+              </div>
+            </div>
+          )}
+
           {error && (
             <div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300 font-medium">
               {error}
@@ -546,8 +576,8 @@ export const BillDetailSheet: React.FC<BillDetailSheetProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        await onDelete(bill._id);
-                        onClose();
+                        const deleted = await onDelete(bill._id);
+                        if (deleted) onClose();
                       }}
                       className="px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold cursor-pointer"
                     >

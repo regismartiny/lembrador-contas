@@ -18,6 +18,15 @@ import { getDatabaseStats } from '../util/backupService.js';
 import { parseMultipartRequest, MultipartUploadError } from '../util/multipartParser.js';
 import { generateToken } from '../middleware/csrf.js';
 import {
+    getBillPeriodKey,
+    computeClosedPeriods,
+    sortPeriodKeys,
+    getClosedPeriodsFromDb,
+    isPeriodClosedInDb,
+    hasClosedPeriodConfirmation,
+    buildClosedPeriodError,
+} from '../util/periodLock.js';
+import {
     PeriodFilterEnum,
     StatusEnum,
     HttpMethodEnum,
@@ -356,6 +365,7 @@ router.get('/bootstrap', asyncHandler(async function (req, res) {
     const availablePdfSet = new Set(availablePdfFiles.map(f => f.filename));
     const prevValueMap = buildPreviousValueLookup(activeBillsRaw);
     const activeBills = activeBillsRaw.map(b => serializeActiveBill(b, prevValueMap, configuredBillsByName, availablePdfSet));
+    const closedPeriods = sortPeriodKeys(computeClosedPeriods(activeBillsRaw));
 
     const assignedUserIds = new Set();
     for (const b of billsRaw) {
@@ -410,6 +420,7 @@ router.get('/bootstrap', asyncHandler(async function (req, res) {
     res.json({
         session: req.apiContext,
         activeBills,
+        closedPeriods,
         users,
         bills,
         sources: {
@@ -460,17 +471,27 @@ router.post('/active-bills', requireApiAdmin, asyncHandler(async function (req, 
     const defaultPeriod = `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
     const status = ['PAID', 'UNPAID', 'ERROR'].includes(req.body?.status) ? req.body.status : 'UNPAID';
     const users = Array.isArray(req.body?.users) ? req.body.users : (req.body?.users ? [req.body.users] : []);
+    const dueDate = req.body?.dueDate ? new Date(req.body.dueDate) : now;
+    const referencePeriod = normalizeReferencePeriod(String(req.body?.referencePeriod || defaultPeriod));
+    const targetPeriod = getBillPeriodKey({ dueDate, referencePeriod });
+
+    if (targetPeriod && await isPeriodClosedInDb(targetPeriod)) {
+        if (!hasClosedPeriodConfirmation(req)) {
+            return res.status(423).json(buildClosedPeriodError([targetPeriod]));
+        }
+        logger.info({ period: targetPeriod, actor: req.apiContext.actorName, action: 'create_active_bill' }, 'Admin confirmed edit on closed period');
+    }
 
     const doc = new db.ActiveBill({
         users,
         name,
         company: String(req.body?.company || '').trim(),
-        dueDate: req.body?.dueDate ? new Date(req.body.dueDate) : now,
+        dueDate,
         value: parsedValue.value,
         icon: String(req.body?.icon || '').trim(),
         status,
         paymentType: ['PIX', 'DINHEIRO'].includes(req.body?.paymentType) ? req.body.paymentType : 'PIX',
-        referencePeriod: normalizeReferencePeriod(String(req.body?.referencePeriod || defaultPeriod)),
+        referencePeriod,
         pixCode: String(req.body?.pixCode || '').trim(),
         barcode: String(req.body?.barcode || '').trim(),
         notes: String(req.body?.notes || '').trim(),
@@ -480,7 +501,8 @@ router.post('/active-bills', requireApiAdmin, asyncHandler(async function (req, 
     });
 
     const saved = await doc.save();
-    res.status(201).json({ activeBill: await serializeSingleActiveBill(saved) });
+    const periodClosed = targetPeriod ? await isPeriodClosedInDb(targetPeriod) : false;
+    res.status(201).json({ activeBill: await serializeSingleActiveBill(saved), periodClosed, period: targetPeriod });
 }));
 
 router.patch('/active-bills/:id', requireApiAdmin, asyncHandler(async function (req, res) {
@@ -536,8 +558,27 @@ router.patch('/active-bills/:id', requireApiAdmin, asyncHandler(async function (
         }
     }
 
+    const existingPeriod = getBillPeriodKey(existing);
+    const targetPeriod = getBillPeriodKey({
+        dueDate: updates.dueDate !== undefined ? updates.dueDate : existing.dueDate,
+        referencePeriod: updates.referencePeriod !== undefined ? updates.referencePeriod : existing.referencePeriod,
+    });
+    const closedSet = await getClosedPeriodsFromDb();
+    const affectedClosed = [existingPeriod, targetPeriod].filter(p => p && closedSet.has(p));
+    if (affectedClosed.length > 0) {
+        if (!hasClosedPeriodConfirmation(req)) {
+            return res.status(423).json(buildClosedPeriodError(affectedClosed));
+        }
+        logger.info({ periods: affectedClosed, billId: id, actor: req.apiContext.actorName, action: 'update_active_bill' }, 'Admin confirmed edit on closed period');
+    }
+
     const updated = await db.ActiveBill.findOneAndUpdate({ _id: id }, { $set: updates }, { new: true });
-    res.json({ activeBill: await serializeSingleActiveBill(updated || { ...existing, ...updates, _id: id }) });
+    const periodClosed = targetPeriod ? await isPeriodClosedInDb(targetPeriod) : false;
+    res.json({
+        activeBill: await serializeSingleActiveBill(updated || { ...existing, ...updates, _id: id }),
+        periodClosed,
+        period: targetPeriod,
+    });
 }));
 
 router.post('/active-bills/:id/toggle-paid', requireApiAdmin, asyncHandler(async function (req, res) {
@@ -549,6 +590,14 @@ router.post('/active-bills/:id/toggle-paid', requireApiAdmin, asyncHandler(async
     const existing = await db.ActiveBill.findById(id).lean();
     if (!existing) {
         return res.status(404).json({ error: 'Fatura não encontrada.' });
+    }
+
+    const existingPeriod = getBillPeriodKey(existing);
+    if (existingPeriod && await isPeriodClosedInDb(existingPeriod)) {
+        if (!hasClosedPeriodConfirmation(req)) {
+            return res.status(423).json(buildClosedPeriodError([existingPeriod]));
+        }
+        logger.info({ period: existingPeriod, billId: id, actor: req.apiContext.actorName, action: 'toggle_paid' }, 'Admin confirmed edit on closed period');
     }
 
     const targetPaid = typeof req.body?.paid === 'boolean' ? req.body.paid : existing.status !== 'PAID';
@@ -568,13 +617,33 @@ router.post('/active-bills/:id/toggle-paid', requireApiAdmin, asyncHandler(async
         };
 
     const updated = await db.ActiveBill.findOneAndUpdate({ _id: id }, { $set: updates }, { new: true });
-    res.json({ activeBill: await serializeSingleActiveBill(updated || { ...existing, ...updates, _id: id }) });
+    const periodClosed = existingPeriod ? await isPeriodClosedInDb(existingPeriod) : false;
+    res.json({
+        activeBill: await serializeSingleActiveBill(updated || { ...existing, ...updates, _id: id }),
+        periodClosed,
+        period: existingPeriod,
+    });
 }));
 
 router.post('/active-bills/pay-batch', requireApiAdmin, asyncHandler(async function (req, res) {
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter(isValidObjectId) : [];
     if (ids.length === 0) {
         return res.status(400).json({ error: 'Selecione ao menos uma fatura válida.' });
+    }
+
+    const allBills = await db.ActiveBill.find({}).lean();
+    const closedSet = computeClosedPeriods(allBills);
+    const idSet = new Set(ids.map(String));
+    const affectedClosed = allBills
+        .filter(b => idSet.has(String(b._id)))
+        .map(b => getBillPeriodKey(b))
+        .filter(p => p && closedSet.has(p));
+
+    if (affectedClosed.length > 0) {
+        if (!hasClosedPeriodConfirmation(req)) {
+            return res.status(423).json(buildClosedPeriodError(affectedClosed));
+        }
+        logger.info({ periods: affectedClosed, actor: req.apiContext.actorName, action: 'pay_batch' }, 'Admin confirmed edit on closed period');
     }
 
     const now = new Date();
@@ -598,14 +667,25 @@ router.post('/active-bills/pay-batch', requireApiAdmin, asyncHandler(async funct
         ? new Set((await listAvailablePdfFilesAsync()).map(f => f.filename))
         : null;
     const updatedBills = updatedDocs.map(updated => serializeActiveBill(updated, new Map(), new Map(), availablePdfSet));
+    const closedPeriods = sortPeriodKeys(await getClosedPeriodsFromDb());
 
-    res.json({ updatedCount: updatedBills.length, activeBills: updatedBills });
+    res.json({ updatedCount: updatedBills.length, activeBills: updatedBills, closedPeriods });
 }));
 
 router.delete('/active-bills/:id', requireApiAdmin, asyncHandler(async function (req, res) {
     const { id } = req.params;
     if (!isValidObjectId(id)) {
         return res.status(400).json({ error: 'ID inválido.' });
+    }
+    const existing = await db.ActiveBill.findById(id).lean();
+    if (existing) {
+        const existingPeriod = getBillPeriodKey(existing);
+        if (existingPeriod && await isPeriodClosedInDb(existingPeriod)) {
+            if (!hasClosedPeriodConfirmation(req)) {
+                return res.status(423).json(buildClosedPeriodError([existingPeriod]));
+            }
+            logger.info({ period: existingPeriod, billId: id, actor: req.apiContext.actorName, action: 'delete_active_bill' }, 'Admin confirmed edit on closed period');
+        }
     }
     await db.ActiveBill.findOneAndDelete({ _id: id });
     res.json({ deleted: true, id });
@@ -640,6 +720,14 @@ router.post('/active-bills/:id/pdf', requireApiAdmin, asyncHandler(async functio
     const bill = await db.ActiveBill.findById(id).lean();
     if (!bill) {
         return res.status(404).json({ error: 'Fatura não encontrada.' });
+    }
+
+    const billPeriod = getBillPeriodKey(bill);
+    if (billPeriod && await isPeriodClosedInDb(billPeriod)) {
+        if (!hasClosedPeriodConfirmation(req)) {
+            return res.status(423).json(buildClosedPeriodError([billPeriod]));
+        }
+        logger.info({ period: billPeriod, billId: id, actor: req.apiContext.actorName, action: 'upload_pdf' }, 'Admin confirmed edit on closed period');
     }
 
     let parsedUpload;
@@ -691,11 +779,17 @@ router.post('/sync', requireApiAdmin, asyncHandler(async function (req, res) {
     const bills = await db.Bill.find({ status: { $ne: 'INACTIVE' } }).lean();
     const activeBillsToRun = Array.isArray(bills) ? bills.filter(b => !b.status || b.status === 'ACTIVE') : [];
     const periodsParam = req.body?.periods ? JSON.stringify(req.body.periods) : req.query.periods;
-    const result = await billProcessing.processBills(activeBillsToRun, periodsParam);
+    const allowClosedPeriods = hasClosedPeriodConfirmation(req);
+    const result = await billProcessing.processBills(activeBillsToRun, periodsParam, null, { allowClosedPeriods });
     if (result?.skipped) {
         return res.status(409).json({ error: 'Sincronização já está em andamento.' });
     }
-    res.json({ success: true, processedCount: result.processedCount || 0 });
+    res.json({
+        success: true,
+        processedCount: result.processedCount || 0,
+        skippedClosedCount: result.skippedClosedCount || 0,
+        skippedClosedPeriods: result.skippedClosedPeriods || [],
+    });
 }));
 
 router.get('/sync/stream', requireApiAdmin, asyncHandler(async function (req, res) {
@@ -713,9 +807,10 @@ router.get('/sync/stream', requireApiAdmin, asyncHandler(async function (req, re
     try {
         const allBills = await db.Bill.find({}).lean();
         const activeBillsToRun = (Array.isArray(allBills) ? allBills : []).filter(b => !b.status || b.status === 'ACTIVE');
+        const allowClosedPeriods = hasClosedPeriodConfirmation(req);
         const result = await billProcessing.processBills(activeBillsToRun, req.query.periods, (event) => {
             sendEvent(event);
-        });
+        }, { allowClosedPeriods });
         if (result?.skipped) {
             sendEvent({ stage: 'error', message: 'Sincronização já está em andamento.' });
         }

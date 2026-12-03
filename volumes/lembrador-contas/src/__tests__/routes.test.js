@@ -209,6 +209,7 @@ describe('POST /dashboard/active-bills/add', () => {
             status: 'UNPAID',
             paymentType: 'PIX',
             referencePeriod: '08/2026',
+            confirmClosedPeriod: 'true',
         });
 
         const res = await fetch(`${baseUrl}/dashboard/active-bills/add`, {
@@ -229,7 +230,7 @@ describe('POST /dashboard/active-bills/add', () => {
 
 describe('POST /dashboard/active-bills/remove/:id', () => {
     test('deletes an active bill and redirects to the dashboard', async () => {
-        const res = await fetch(`${baseUrl}/dashboard/active-bills/remove/507f1f77bcf86cd799439011`, {
+        const res = await fetch(`${baseUrl}/dashboard/active-bills/remove/507f1f77bcf86cd799439011?confirmClosedPeriod=true`, {
             method: 'POST',
             redirect: 'manual',
         });

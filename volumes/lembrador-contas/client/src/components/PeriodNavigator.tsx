@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useLayoutEffect, useEffect, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, Calendar } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Calendar, Lock } from 'lucide-react';
 import type { ActiveBillItem } from '../types';
 import {
   currentRefPeriod,
@@ -13,6 +13,7 @@ import {
 
 interface PeriodNavigatorProps {
   activeBills: ActiveBillItem[];
+  closedPeriods?: Set<string>;
   selectedPeriod: string;
   onSelectPeriod: (period: string) => void;
   scopeUserId?: string;
@@ -20,6 +21,7 @@ interface PeriodNavigatorProps {
 
 export const PeriodNavigator: React.FC<PeriodNavigatorProps> = ({
   activeBills,
+  closedPeriods,
   selectedPeriod,
   onSelectPeriod,
   scopeUserId = 'ALL',
@@ -158,12 +160,14 @@ export const PeriodNavigator: React.FC<PeriodNavigatorProps> = ({
             {periods.map(p => {
               const active = normalizedSelected === p.ref;
               const isCurrent = p.ref === cur;
+              const isClosed = Boolean(closedPeriods?.has(p.ref));
               const isAllPaid = p.count > 0 && p.unpaid <= 0.009;
               return (
                 <button
                   key={p.ref}
                   type="button"
                   data-period={p.ref}
+                  title={isClosed ? `${formatPeriodShort(p.ref)} — Período fechado (todas as contas pagas)` : undefined}
                   onClick={() => {
                     onSelectPeriod(p.ref);
                     if (p.ref === normalizedSelected) centerTargetPill('smooth');
@@ -176,15 +180,19 @@ export const PeriodNavigator: React.FC<PeriodNavigatorProps> = ({
                       : 'bg-[var(--wallet-surface)]/80 border border-[var(--wallet-border)] text-[var(--wallet-muted)] hover:text-[var(--wallet-text)]'
                   }`}
                 >
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      isAllPaid
-                        ? 'bg-emerald-400'
-                        : p.count === 0
-                        ? 'bg-slate-400/50'
-                        : 'bg-violet-400'
-                    }`}
-                  />
+                  {isClosed ? (
+                    <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
+                  ) : (
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        isAllPaid
+                          ? 'bg-emerald-400'
+                          : p.count === 0
+                          ? 'bg-slate-400/50'
+                          : 'bg-violet-400'
+                      }`}
+                    />
+                  )}
                   {formatPeriodShort(p.ref)}
                 </button>
               );

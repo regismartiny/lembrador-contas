@@ -1,6 +1,7 @@
 import db from '../db.js';
 import logger from './logger.js';
 import { validateExternalApiUrl } from './urlValidator.js';
+import { getBillPeriodKey, getClosedPeriodsFromDb, sortPeriodKeys } from './periodLock.js';
 
 let _processingLock = false;
 
@@ -33,13 +34,14 @@ async function runWithConcurrency(items, concurrency, worker) {
     await Promise.all(workers);
 }
 
-async function processBills(bills, selectedPeriods, onProgress) {
+async function processBills(bills, selectedPeriods, onProgress, options = {}) {
     if (_processingLock) {
         logger.warn('processBills is already running; skipping concurrent invocation');
         return { skipped: true };
     }
     _processingLock = true;
     const emit = typeof onProgress === 'function' ? onProgress : () => {};
+    const allowClosedPeriods = Boolean(options?.allowClosedPeriods);
     try {
         const billsSourceTable = bills.filter(bill => db.ValueSourceTypeEnum[bill.valueSourceType]==db.ValueSourceTypeEnum.TABLE)
         const tableMap = await loadSourcesById(db.Table, billsSourceTable)
@@ -79,7 +81,20 @@ async function processBills(bills, selectedPeriods, onProgress) {
         ]
         const activeBills = await runParallel(promises)
 
+        const closedPeriodsSet = allowClosedPeriods ? new Set() : await getClosedPeriodsFromDb();
+        const skippedClosedPeriodSet = new Set();
+        let skippedClosedCount = 0;
+        let savedCount = 0;
+
         await runWithConcurrency(activeBills, 8, async (activeBill) => {
+            const periodKey = getBillPeriodKey(activeBill);
+            if (!allowClosedPeriods && periodKey && closedPeriodsSet.has(periodKey)) {
+                skippedClosedCount += 1;
+                skippedClosedPeriodSet.add(periodKey);
+                logger.info({ name: activeBill.name, period: periodKey }, 'Skipped syncing bill for closed period');
+                return;
+            }
+
             const now = new Date();
             const setFields = {
                 users: activeBill.users,
@@ -110,6 +125,7 @@ async function processBills(bills, selectedPeriods, onProgress) {
                 },
                 { upsert: true }
             ).then(() => {
+                savedCount += 1;
                 emit({
                     stage: 'bill_saved',
                     name: activeBill.name,
@@ -122,9 +138,10 @@ async function processBills(bills, selectedPeriods, onProgress) {
             })
         });
 
-        logger.info({ periods, processedBillCount: activeBills.length }, 'Finished processing bills')
-        emit({ stage: 'completed', processedCount: activeBills.length });
-        return { skipped: false, processedCount: activeBills.length };
+        const skippedClosedPeriods = sortPeriodKeys(skippedClosedPeriodSet);
+        logger.info({ periods, processedBillCount: savedCount, skippedClosedCount, skippedClosedPeriods }, 'Finished processing bills')
+        emit({ stage: 'completed', processedCount: savedCount, skippedClosedCount, skippedClosedPeriods });
+        return { skipped: false, processedCount: savedCount, skippedClosedCount, skippedClosedPeriods };
     } finally {
         _processingLock = false;
     }

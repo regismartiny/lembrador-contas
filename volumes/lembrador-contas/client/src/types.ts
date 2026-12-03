@@ -128,6 +128,7 @@ export interface CorsanOAuthStatus {
 export interface BootstrapPayload {
   session: SessionInfo;
   activeBills: ActiveBillItem[];
+  closedPeriods?: string[];
   users: ResidentUser[];
   bills: ConfiguredBill[];
   sources: {
@@ -152,6 +153,8 @@ export interface SyncProgressEvent {
   value?: number;
   hasPdf?: boolean;
   processedCount?: number;
+  skippedClosedCount?: number;
+  skippedClosedPeriods?: string[];
   message?: string;
 }
 

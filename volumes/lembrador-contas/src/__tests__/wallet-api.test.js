@@ -138,17 +138,28 @@ describe('Household Wallet API v1 & SPA', () => {
         expect(paidJson.activeBill.status).toBe('PAID');
         expect(paidJson.activeBill.paidAt).toBeTruthy();
         expect(paidJson.activeBill.paidBy).toBeTruthy();
+        expect(paidJson.periodClosed).toBe(true);
 
-        const unpayRes = await fetch(`${baseUrl}/api/active-bills/${billId}/toggle-paid`, {
+        // Now that the period is closed, unpaying without confirmation must be blocked (423)
+        const blockedUnpayRes = await fetch(`${baseUrl}/api/active-bills/${billId}/toggle-paid`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ paid: false }),
+        });
+        expect(blockedUnpayRes.status).toBe(423);
+
+        // With explicit admin confirmation, unpaying succeeds and reopens the period
+        const unpayRes = await fetch(`${baseUrl}/api/active-bills/${billId}/toggle-paid`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paid: false, confirmClosedPeriod: true }),
         });
         expect(unpayRes.status).toBe(200);
         const unpaidJson = await unpayRes.json();
         expect(unpaidJson.activeBill.status).toBe('UNPAID');
         expect(unpaidJson.activeBill.paidAt).toBeNull();
         expect(unpaidJson.activeBill.paidBy).toBe('');
+        expect(unpaidJson.periodClosed).toBe(false);
     });
 
     test('POST /api/active-bills/pay-batch marks multiple bills as PAID with history', async () => {

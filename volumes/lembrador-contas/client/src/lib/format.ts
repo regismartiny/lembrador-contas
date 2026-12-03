@@ -49,6 +49,27 @@ export function getBillDisplayPeriod(
   return normalizeRefPeriod(bill.referencePeriod);
 }
 
+export function computeClosedPeriodsSet(
+  activeBills: Array<Pick<ActiveBillItem, 'dueDate' | 'referencePeriod' | 'status'>>
+): Set<string> {
+  const stats = new Map<string, { total: number; paid: number }>();
+  for (const bill of activeBills) {
+    const period = getBillDisplayPeriod(bill);
+    if (!period) continue;
+    const cur = stats.get(period) || { total: 0, paid: 0 };
+    cur.total += 1;
+    if (bill.status === 'PAID') cur.paid += 1;
+    stats.set(period, cur);
+  }
+  const closed = new Set<string>();
+  for (const [period, entry] of stats.entries()) {
+    if (entry.total > 0 && entry.paid === entry.total) {
+      closed.add(period);
+    }
+  }
+  return closed;
+}
+
 export function formatPeriodShort(ref: string): string {
   const p = parseRefPeriod(ref);
   if (!p) return ref;

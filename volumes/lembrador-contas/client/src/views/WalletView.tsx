@@ -14,6 +14,7 @@ import {
   Sparkles,
   AlertTriangle,
   Home,
+  Lock,
 } from 'lucide-react';
 import type { ActiveBillItem, ResidentUser } from '../types';
 import {
@@ -32,6 +33,7 @@ import { PeriodNavigator } from '../components/PeriodNavigator';
 
 interface WalletViewProps {
   activeBills: ActiveBillItem[];
+  closedPeriods: Set<string>;
   users: ResidentUser[];
   configuredCount: number;
   selectedPeriod: string;
@@ -49,6 +51,7 @@ interface WalletViewProps {
 
 export const WalletView: React.FC<WalletViewProps> = ({
   activeBills,
+  closedPeriods,
   users,
   configuredCount,
   selectedPeriod,
@@ -85,6 +88,8 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
   const normalizedSelectedPeriod =
     selectedPeriod === 'ALL' ? 'ALL' : normalizeRefPeriod(selectedPeriod);
+  const isSelectedPeriodClosed =
+    normalizedSelectedPeriod !== 'ALL' && closedPeriods.has(normalizedSelectedPeriod);
 
   // Total bills in the house for the selected period (used to inform scoped users when bills exist for other residents)
   const housePeriodCount = useMemo(() => {
@@ -299,6 +304,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
         {/* Chronological Period Navigator with Prev/Next & Month Picker */}
         <PeriodNavigator
           activeBills={activeBills}
+          closedPeriods={closedPeriods}
           selectedPeriod={normalizedSelectedPeriod}
           scopeUserId={scopeUserId}
           onSelectPeriod={p => {
@@ -343,6 +349,21 @@ export const WalletView: React.FC<WalletViewProps> = ({
                 <Zap className="w-4 h-4" />
                 Quitar {metrics.unpaidList.length} fatura{metrics.unpaidList.length > 1 ? 's' : ''} agora
               </button>
+            ) : isSelectedPeriodClosed ? (
+              <div
+                className="px-4 py-2.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-bold flex items-center gap-2"
+                title={
+                  isAdmin
+                    ? 'Todas as contas pagas. Alterações exigem confirmação de administrador.'
+                    : 'Todas as contas pagas. Apenas administradores podem alterar períodos fechados.'
+                }
+              >
+                <Lock className="w-4 h-4 shrink-0" />
+                <span>
+                  Período fechado ·{' '}
+                  {isAdmin ? 'Protegido (requer confirmação)' : 'Protegido contra alterações'}
+                </span>
+              </div>
             ) : periodBills.length > 0 ? (
               <div className="px-4 py-2.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center gap-2">
                 <Sparkles className="w-4 h-4" />

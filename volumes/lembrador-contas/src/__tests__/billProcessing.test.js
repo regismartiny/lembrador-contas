@@ -156,6 +156,14 @@ describe('processBills', () => {
             value: 100,
             status: 'PAID',
             updated_at: oldUpdatedAt,
+        }, {
+            _id: 'unpaid-bill-2',
+            name: 'Água',
+            dueDate,
+            referencePeriod: '03/2026',
+            value: 80,
+            status: 'UNPAID',
+            updated_at: oldUpdatedAt,
         });
         mockData.tables.push({
             _id: 'table-paid',
