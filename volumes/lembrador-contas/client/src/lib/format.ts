@@ -92,7 +92,6 @@ export function buildChronologicalPeriods(
 ): PeriodEntry[] {
   const map = new Map<string, PeriodEntry>();
   const cur = normalizeRefPeriod(curPeriod);
-  const prev = shiftRefPeriod(cur, -1);
 
   const ensurePeriod = (ref: string) => {
     const parsed = parseRefPeriod(ref);
@@ -110,11 +109,14 @@ export function buildChronologicalPeriods(
     return map.get(normalized)!;
   };
 
-  ensurePeriod(prev);
-  ensurePeriod(cur);
+  for (let delta = -3; delta <= 3; delta++) {
+    ensurePeriod(shiftRefPeriod(cur, delta));
+  }
 
   if (selectedPeriod && selectedPeriod !== 'ALL') {
-    ensurePeriod(selectedPeriod);
+    for (let delta = -2; delta <= 2; delta++) {
+      ensurePeriod(shiftRefPeriod(selectedPeriod, delta));
+    }
   }
 
   for (const b of activeBills) {

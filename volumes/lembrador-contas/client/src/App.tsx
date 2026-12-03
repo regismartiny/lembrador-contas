@@ -158,31 +158,7 @@ export const App: React.FC = () => {
       if (isInitialScopeLoad) {
         initializedScopeForUserRef.current = scopeKey;
         setScopeUserId(defaultScope);
-      }
-
-      // Pick best initial period if current month has no bills yet but another month does
-      if (isInitialScopeLoad && payload.activeBills.length > 0) {
-        const scopedBills =
-          defaultScope !== 'ALL'
-            ? payload.activeBills.filter(b => b.users.includes(defaultScope))
-            : payload.activeBills;
-        const periodSource = scopedBills.length > 0 ? scopedBills : payload.activeBills;
-        const cur = currentRefPeriod();
-        const hasCur = periodSource.some(b => b.referencePeriod === cur);
-        if (!hasCur) {
-          let bestPeriod: string | null = null;
-          let bestKey = -1;
-          for (const b of periodSource) {
-            const parsed = parseRefPeriod(b.referencePeriod);
-            if (parsed && parsed.key > bestKey) {
-              bestKey = parsed.key;
-              bestPeriod = b.referencePeriod;
-            }
-          }
-          if (bestPeriod) {
-            setSelectedPeriod(bestPeriod);
-          }
-        }
+        setSelectedPeriod(currentRefPeriod());
       }
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {

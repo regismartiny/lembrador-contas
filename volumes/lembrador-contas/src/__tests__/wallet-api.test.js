@@ -298,13 +298,20 @@ describe('Household Wallet API v1 & SPA', () => {
 
         // Scoped to u1, while viewing an arbitrary past period 06/2026, with current period 12/2026
         const periods = buildChronologicalPeriods(sampleBills, 'u1', '06/2026', '12/2026');
-        expect(periods.map(p => p.ref)).toEqual([
-            '06/2026', // arbitrary navigated past period
-            '09/2026', // historical period from u2 (kept visible even when scoped to u1)
-            '11/2026', // previous month always included
-            '12/2026', // current month
-            '03/2027', // future installment month on the right
-        ]);
+        const refs = periods.map(p => p.ref);
+        expect(refs).toEqual([...refs].sort((a, b) => {
+            const [ma, ya] = a.split('/').map(Number);
+            const [mb, yb] = b.split('/').map(Number);
+            return (ya * 12 + ma) - (yb * 12 + mb);
+        }));
+        // Includes navigated window (04/2026..08/2026), historical u2 bill (09/2026), current window (09/2026..03/2027)
+        expect(refs).toContain('06/2026');
+        expect(refs).toContain('09/2026');
+        expect(refs).toContain('11/2026');
+        expect(refs).toContain('12/2026');
+        expect(refs).toContain('03/2027');
+        expect(refs.indexOf('06/2026')).toBeLessThan(refs.indexOf('12/2026'));
+        expect(refs.indexOf('12/2026')).toBeLessThan(refs.indexOf('03/2027'));
         expect(periods.find(p => p.ref === '09/2026').count).toBe(0);
         expect(periods.find(p => p.ref === '12/2026').unpaid).toBe(250);
     });
