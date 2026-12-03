@@ -57,6 +57,30 @@ export function formatReferencePeriod(referencePeriod) {
     return parsed ? parsed.formatted : (referencePeriod || 'Sem período');
 }
 
+/**
+ * Resolves the billing period descriptor for a bill using its dueDate (UTC month/year),
+ * falling back to referencePeriod when dueDate is absent or invalid.
+ */
+export function resolveBillPeriod(bill) {
+    if (bill?.dueDate) {
+        const d = bill.dueDate instanceof Date ? bill.dueDate : new Date(bill.dueDate);
+        if (!Number.isNaN(d.getTime())) {
+            const month = d.getUTCMonth() + 1;
+            const year = d.getUTCFullYear();
+            const paddedMonth = String(month).padStart(2, '0');
+            return {
+                month,
+                year,
+                key: year * 12 + (month - 1),
+                inputValue: `${year}-${paddedMonth}`,
+                referencePeriod: `${paddedMonth}/${year}`,
+                formatted: `${MONTH_NAMES_SHORT[month - 1]}/${year}`,
+            };
+        }
+    }
+    return parsePeriodInput(bill?.referencePeriod);
+}
+
 export function formatCurrencyBR(value) {
     if (value === null || value === undefined || Number.isNaN(Number(value))) {
         return '—';
@@ -145,7 +169,7 @@ export function buildBillReport({
     let errorCount = 0;
 
     for (const rawBill of activeBills) {
-        const periodDesc = parsePeriodInput(rawBill.referencePeriod);
+        const periodDesc = resolveBillPeriod(rawBill);
         if (startParsed && (!periodDesc || periodDesc.key < startParsed.key)) {
             continue;
         }
@@ -183,13 +207,15 @@ export function buildBillReport({
         const paymentType = rawBill.paymentType || 'PIX';
         const paymentTypeLabel = getPaymentLabel(paymentType, paymentEnum);
         const monthKey = periodDesc ? periodDesc.referencePeriod : (rawBill.referencePeriod || 'Sem período');
+        const originalRefDesc = parsePeriodInput(rawBill.referencePeriod);
+        const originalRefPeriod = originalRefDesc ? originalRefDesc.referencePeriod : (rawBill.referencePeriod || '');
 
         const billRow = {
             _id: rawBill._id ? String(rawBill._id) : '',
             name: rawBill.name || '',
             dueDate: rawBill.dueDate || null,
             formattedDueDate: formatDateBR(rawBill.dueDate),
-            referencePeriod: monthKey,
+            referencePeriod: originalRefPeriod || monthKey,
             status,
             statusLabel,
             paymentType,
@@ -423,6 +449,7 @@ export function generateReportCsv(report) {
 
 export default {
     parsePeriodInput,
+    resolveBillPeriod,
     formatReferencePeriod,
     formatCurrencyBR,
     formatDateBR,

@@ -35,6 +35,20 @@ export function normalizeRefPeriod(ref: string): string {
   return `${String(p.month).padStart(2, '0')}/${p.year}`;
 }
 
+export function getBillDisplayPeriod(
+  bill: Pick<ActiveBillItem, 'dueDate' | 'referencePeriod'>
+): string {
+  if (bill.dueDate) {
+    const d = new Date(bill.dueDate);
+    if (!Number.isNaN(d.getTime())) {
+      const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+      const year = d.getUTCFullYear();
+      return `${month}/${year}`;
+    }
+  }
+  return normalizeRefPeriod(bill.referencePeriod);
+}
+
 export function formatPeriodShort(ref: string): string {
   const p = parseRefPeriod(ref);
   if (!p) return ref;
@@ -120,7 +134,7 @@ export function buildChronologicalPeriods(
   }
 
   for (const b of activeBills) {
-    const entry = ensurePeriod(b.referencePeriod);
+    const entry = ensurePeriod(getBillDisplayPeriod(b));
     if (!entry) continue;
     if (scopeUserId !== 'ALL' && !b.users.includes(scopeUserId)) continue;
     const share =

@@ -188,6 +188,70 @@ describe('reportService unit tests', () => {
         expect(report.months[0].bills[0].effectiveValue).toBe(100);
     });
 
+    test('buildBillReport filters and groups by dueDate month, falling back to referencePeriod when dueDate is missing', () => {
+        const users = [USER_ANA];
+        const activeBills = [
+            {
+                _id: 'b-nov-due-dec',
+                name: 'Energia Ref Nov (Vence Dez)',
+                dueDate: new Date('2026-12-05T00:00:00.000Z'),
+                value: 150,
+                status: 'UNPAID',
+                paymentType: 'PIX',
+                referencePeriod: '11/2026',
+                users: [USER_ANA._id],
+            },
+            {
+                _id: 'b-dec-due-jan',
+                name: 'Energia Ref Dez (Vence Jan)',
+                dueDate: new Date('2027-01-05T00:00:00.000Z'),
+                value: 180,
+                status: 'UNPAID',
+                paymentType: 'PIX',
+                referencePeriod: '12/2026',
+                users: [USER_ANA._id],
+            },
+            {
+                _id: 'b-no-due-date',
+                name: 'Sem Vencimento Ref Dez',
+                dueDate: null,
+                value: 70,
+                status: 'UNPAID',
+                paymentType: 'PIX',
+                referencePeriod: '12/2026',
+                users: [USER_ANA._id],
+            },
+        ];
+
+        const decReport = buildBillReport({
+            activeBills,
+            users,
+            filters: { startPeriod: '2026-12', endPeriod: '2026-12' },
+        });
+
+        expect(decReport.summary.totalBills).toBe(2);
+        expect(decReport.summary.totalValue).toBe(220);
+        expect(decReport.months).toHaveLength(1);
+        expect(decReport.months[0].month).toBe('12/2026');
+        expect(decReport.months[0].bills.map(b => b.name)).toEqual([
+            'Energia Ref Nov (Vence Dez)',
+            'Sem Vencimento Ref Dez',
+        ]);
+        const novDueDec = decReport.months[0].bills.find(b => b._id === 'b-nov-due-dec');
+        expect(novDueDec.referencePeriod).toBe('11/2026');
+
+        const janReport = buildBillReport({
+            activeBills,
+            users,
+            filters: { startPeriod: '2027-01', endPeriod: '2027-01' },
+        });
+
+        expect(janReport.summary.totalBills).toBe(1);
+        expect(janReport.months[0].month).toBe('01/2027');
+        expect(janReport.months[0].bills[0].name).toBe('Energia Ref Dez (Vence Jan)');
+        expect(janReport.months[0].bills[0].referencePeriod).toBe('12/2026');
+    });
+
     test('generateReportCsv produces UTF-8 BOM semicolon CSV with escaped cells', () => {
         const report = buildBillReport({
             activeBills: [

@@ -290,7 +290,13 @@ export const App: React.FC = () => {
     const parsedTarget =
       targetPeriod && targetPeriod !== 'ALL' ? parseRefPeriod(targetPeriod) : null;
     const explicitPeriods = parsedTarget
-      ? [{ month: parsedTarget.month - 1, year: parsedTarget.year }]
+      ? (() => {
+          const prevDate = new Date(parsedTarget.year, parsedTarget.month - 2, 1);
+          return [
+            { month: prevDate.getMonth(), year: prevDate.getFullYear() },
+            { month: parsedTarget.month - 1, year: parsedTarget.year },
+          ];
+        })()
       : null;
 
     if (typeof EventSource !== 'undefined') {

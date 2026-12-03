@@ -15,6 +15,7 @@ import {
   formatBRL,
   formatPeriodLong,
   normalizeRefPeriod,
+  getBillDisplayPeriod,
   getInitials,
   getAvatarGradient,
 } from '../lib/format';
@@ -62,7 +63,7 @@ export const HouseholdView: React.FC<HouseholdViewProps> = ({
       activeBills.filter(b =>
         normalizedSelectedPeriod === 'ALL'
           ? true
-          : normalizeRefPeriod(b.referencePeriod) === normalizedSelectedPeriod
+          : getBillDisplayPeriod(b) === normalizedSelectedPeriod
       ),
     [activeBills, normalizedSelectedPeriod]
   );

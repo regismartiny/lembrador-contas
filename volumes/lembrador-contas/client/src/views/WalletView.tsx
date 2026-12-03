@@ -19,6 +19,7 @@ import type { ActiveBillItem, ResidentUser } from '../types';
 import {
   formatBRL,
   normalizeRefPeriod,
+  getBillDisplayPeriod,
   formatPeriodShort,
   formatPeriodLong,
   formatDueDayMonth,
@@ -89,7 +90,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
   const housePeriodCount = useMemo(() => {
     if (normalizedSelectedPeriod === 'ALL') return activeBills.length;
     return activeBills.filter(
-      b => normalizeRefPeriod(b.referencePeriod) === normalizedSelectedPeriod
+      b => getBillDisplayPeriod(b) === normalizedSelectedPeriod
     ).length;
   }, [activeBills, normalizedSelectedPeriod]);
 
@@ -99,7 +100,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
       .filter(b => {
         if (
           normalizedSelectedPeriod !== 'ALL' &&
-          normalizeRefPeriod(b.referencePeriod) !== normalizedSelectedPeriod
+          getBillDisplayPeriod(b) !== normalizedSelectedPeriod
         ) {
           return false;
         }
@@ -650,12 +651,14 @@ export const WalletView: React.FC<WalletViewProps> = ({
                       </span>
                       <span>·</span>
                       <span>{bill.paymentType === 'DINHEIRO' ? '💵 Dinheiro' : '⚡ PIX'}</span>
-                      {selectedPeriod === 'ALL' && (
-                        <>
-                          <span>·</span>
-                          <span className="tabular-nums">{bill.referencePeriod}</span>
-                        </>
-                      )}
+                      {bill.referencePeriod &&
+                        (selectedPeriod === 'ALL' ||
+                          normalizeRefPeriod(bill.referencePeriod) !== normalizedSelectedPeriod) && (
+                          <>
+                            <span>·</span>
+                            <span className="tabular-nums">Ref. {bill.referencePeriod}</span>
+                          </>
+                        )}
                       {isPaid && bill.paidBy && (
                         <>
                           <span>·</span>
