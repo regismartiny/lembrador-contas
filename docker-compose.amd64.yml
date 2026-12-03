@@ -13,6 +13,7 @@ services:
   mongodb:
     container_name: lembrador-contas_mongodb
     image: mongo:8.2
+    command: ["mongod", "--wiredTigerCacheSizeGB", "${MONGODB_CACHE_SIZE_GB:-0.25}"]
     ports:
       - 127.0.0.1:27017:27017
     environment:
@@ -31,7 +32,7 @@ services:
     build:
       context: ./volumes/lembrador-contas
       dockerfile: Dockerfile
-    command: sh ./scripts/start-container.sh bun ./src/bin/www
+    command: sh ./scripts/start-container.sh bun --smol ./src/bin/www
     working_dir: /home/bun/lembrador-contas
     restart: unless-stopped
     depends_on:
@@ -50,6 +51,13 @@ services:
       - VAPID_MAILTO=${VAPID_MAILTO}
       - CF_ACCESS_TEAM_DOMAIN=${CF_ACCESS_TEAM_DOMAIN}
       - CF_ACCESS_AUD=${CF_ACCESS_AUD}
+      - CORSAN_CLIENT_ID=${CORSAN_CLIENT_ID}
+      - CORSAN_API_SCOPE=${CORSAN_API_SCOPE}
+      - CORSAN_APIM_SUBSCRIPTION_KEY=${CORSAN_APIM_SUBSCRIPTION_KEY}
+      - CORSAN_TENANT_ID=${CORSAN_TENANT_ID}
+      - CORSAN_CPF=${CORSAN_CPF}
+      - CORSAN_MATRICULA=${CORSAN_MATRICULA}
+      - CORSAN_REFRESH_TOKEN=${CORSAN_REFRESH_TOKEN}
     ports:
       - 9090:9090
     volumes:

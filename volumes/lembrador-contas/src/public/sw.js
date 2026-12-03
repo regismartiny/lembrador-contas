@@ -22,7 +22,7 @@ function checkNotificationsPermission() {
    return true;
 }
 
-const CACHE_NAME = 'lembrador-contas-v4';
+const CACHE_NAME = 'lembrador-contas-v5';
 const STATIC_ASSETS = [
    '/stylesheets/starter-template.css',
    '/main.js',
@@ -36,11 +36,14 @@ const STATIC_ASSETS = [
 
 function isVendorStaticAsset(pathname) {
    return (
+      pathname.startsWith('/assets/') ||
       pathname.startsWith('/bootstrap/') ||
       pathname.startsWith('/jquery/') ||
       pathname.startsWith('/jquery-mask/') ||
       pathname.startsWith('/popperjs/') ||
       pathname.startsWith('/images/') ||
+      pathname.startsWith('/android/') ||
+      pathname.startsWith('/ios/') ||
       pathname === '/favicon.ico'
    );
 }
@@ -77,7 +80,15 @@ self.addEventListener('fetch', event => {
 
    const url = new URL(request.url);
    if (url.origin !== self.location.origin) return;
-   if (url.pathname.startsWith('/notifications/') || url.pathname.startsWith('/backup') || url.pathname.startsWith('/reports/export.csv') || url.pathname === '/logout') return;
+   if (
+      url.pathname.startsWith('/notifications/') ||
+      url.pathname.startsWith('/backup') ||
+      url.pathname.startsWith('/reports/export.csv') ||
+      url.pathname.startsWith('/api/sync') ||
+      url.pathname.startsWith('/api/auth') ||
+      url.pathname.endsWith('/pdf') ||
+      url.pathname === '/logout'
+   ) return;
 
    if (isVendorStaticAsset(url.pathname)) {
       event.respondWith(
@@ -131,20 +142,29 @@ self.addEventListener('push', event => {
 
    if (event.data) {
       const msg = event.data.json()
-      showLocalNotification(msg.title, msg.body, event);
+      showLocalNotification(msg.title, msg.body, event, {
+         url: msg.url || '/',
+         tag: msg.tag || undefined,
+      });
     }
 })
 
 self.addEventListener('notificationclick', function(event) {
 
    event.notification.close()
+   const targetUrl = (event.notification.data && event.notification.data.url) || '/';
 
    event.waitUntil(
       clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(clientList) {
          for (const client of clientList) {
-            if ('focus' in client) return client.focus();
+            if ('focus' in client) {
+               if ('navigate' in client && targetUrl !== '/') {
+                  client.navigate(targetUrl).catch(() => {});
+               }
+               return client.focus();
+            }
          }
-         return clients.openWindow('/');
+         return clients.openWindow(targetUrl);
       })
    )
 })
@@ -187,10 +207,15 @@ self.addEventListener('pushsubscriptionchange', function(event) {
    })());
 });
 
-const showLocalNotification = (title, body, event) => {
+const showLocalNotification = (title, body, event, extra = {}) => {
    const options = {
-     body
-     // here you can add more properties like icon, image, vibrate, etc.
+     body,
+     icon: '/android/android-launchericon-192-192.png',
+     badge: '/android/android-launchericon-72-72.png',
+     data: { url: extra.url || '/' },
    };
+   if (extra.tag) {
+     options.tag = extra.tag;
+   }
    event.waitUntil(self.registration.showNotification(title, options));
 };

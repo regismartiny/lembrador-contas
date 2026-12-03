@@ -3,6 +3,7 @@ import http from 'http';
 import { mockData, resetMockData } from './setup.js';
 import app from '../app.js';
 import {
+    normalizeReportMode,
     parsePeriodInput,
     formatReferencePeriod,
     formatCurrencyBR,
@@ -188,6 +189,70 @@ describe('reportService unit tests', () => {
         expect(report.months[0].bills[0].effectiveValue).toBe(100);
     });
 
+    test('buildBillReport filters and groups by dueDate month, falling back to referencePeriod when dueDate is missing', () => {
+        const users = [USER_ANA];
+        const activeBills = [
+            {
+                _id: 'b-nov-due-dec',
+                name: 'Energia Ref Nov (Vence Dez)',
+                dueDate: new Date('2026-12-05T00:00:00.000Z'),
+                value: 150,
+                status: 'UNPAID',
+                paymentType: 'PIX',
+                referencePeriod: '11/2026',
+                users: [USER_ANA._id],
+            },
+            {
+                _id: 'b-dec-due-jan',
+                name: 'Energia Ref Dez (Vence Jan)',
+                dueDate: new Date('2027-01-05T00:00:00.000Z'),
+                value: 180,
+                status: 'UNPAID',
+                paymentType: 'PIX',
+                referencePeriod: '12/2026',
+                users: [USER_ANA._id],
+            },
+            {
+                _id: 'b-no-due-date',
+                name: 'Sem Vencimento Ref Dez',
+                dueDate: null,
+                value: 70,
+                status: 'UNPAID',
+                paymentType: 'PIX',
+                referencePeriod: '12/2026',
+                users: [USER_ANA._id],
+            },
+        ];
+
+        const decReport = buildBillReport({
+            activeBills,
+            users,
+            filters: { startPeriod: '2026-12', endPeriod: '2026-12' },
+        });
+
+        expect(decReport.summary.totalBills).toBe(2);
+        expect(decReport.summary.totalValue).toBe(220);
+        expect(decReport.months).toHaveLength(1);
+        expect(decReport.months[0].month).toBe('12/2026');
+        expect(decReport.months[0].bills.map(b => b.name)).toEqual([
+            'Energia Ref Nov (Vence Dez)',
+            'Sem Vencimento Ref Dez',
+        ]);
+        const novDueDec = decReport.months[0].bills.find(b => b._id === 'b-nov-due-dec');
+        expect(novDueDec.referencePeriod).toBe('11/2026');
+
+        const janReport = buildBillReport({
+            activeBills,
+            users,
+            filters: { startPeriod: '2027-01', endPeriod: '2027-01' },
+        });
+
+        expect(janReport.summary.totalBills).toBe(1);
+        expect(janReport.months[0].month).toBe('01/2027');
+        expect(janReport.months[0].bills[0].name).toBe('Energia Ref Dez (Vence Jan)');
+        expect(janReport.months[0].bills[0].referencePeriod).toBe('12/2026');
+    });
+
     test('generateReportCsv produces UTF-8 BOM semicolon CSV with escaped cells', () => {
         const report = buildBillReport({
             activeBills: [
@@ -213,6 +278,53 @@ describe('reportService unit tests', () => {
         expect(csv).toContain('Resumo de Rateio por Usuário');
         expect(csv).toContain('Ana;1;1;75,38;0,00;75,38');
         expect(csv).toContain('Total Geral;1 conta(s);1 mês(es);150,75;0,00;150,75');
+    });
+
+    test('normalizeReportMode and simplified CSV export summarize by month without individual bills', () => {
+        expect(normalizeReportMode('simplified')).toBe('simplified');
+        expect(normalizeReportMode('simplificado')).toBe('simplified');
+        expect(normalizeReportMode('detailed')).toBe('detailed');
+        expect(normalizeReportMode('unknown')).toBe('detailed');
+        expect(normalizeReportMode(undefined)).toBe('detailed');
+
+        const report = buildBillReport({
+            activeBills: [
+                {
+                    _id: 'b1',
+                    name: 'CPFL Energia',
+                    dueDate: new Date('2026-10-10T00:00:00.000Z'),
+                    value: 200,
+                    status: 'PAID',
+                    paymentType: 'PIX',
+                    referencePeriod: '10/2026',
+                    users: [USER_ANA._id, USER_CARLOS._id],
+                },
+                {
+                    _id: 'b2',
+                    name: 'Corsan Água',
+                    dueDate: new Date('2026-10-15T00:00:00.000Z'),
+                    value: 80,
+                    status: 'UNPAID',
+                    paymentType: 'DINHEIRO',
+                    referencePeriod: '10/2026',
+                    users: [USER_ANA._id],
+                },
+            ],
+            users: [USER_ANA, USER_CARLOS],
+            filters: { userId: 'ALL', mode: 'simplified' },
+        });
+
+        expect(report.filters.mode).toBe('simplified');
+        expect(report.filters.modeLabel).toBe('Simplificado');
+
+        const csv = generateReportCsv(report);
+        expect(csv.startsWith('\uFEFF')).toBe(true);
+        expect(csv).toContain('Período;Qtd. Contas;Pago (R$);Pendente (R$);Total (R$)');
+        expect(csv).toContain('10/2026;2;200,00;80,00;280,00');
+        expect(csv).not.toContain('CPFL Energia');
+        expect(csv).not.toContain('Corsan Água');
+        expect(csv).toContain('Resumo de Rateio por Usuário');
+        expect(csv).toContain('Total Geral;2 conta(s);1 mês(es);200,00;80,00;280,00');
     });
 });
 
@@ -296,6 +408,49 @@ describe('Reports HTTP routes', () => {
         expect(csv).toContain('Corsan Água');
         expect(csv).toContain('240,00;120,00');
         expect(csv).toContain('85,50;85,50');
+    });
+
+    test('GET /reports?mode=simplified renders monthly summary without individual bill rows', async () => {
+        const res = await fetch(`${baseUrl}/reports?mode=simplified`);
+        expect(res.status).toBe(200);
+        const html = await res.text();
+
+        expect(html).toContain('Simplificado');
+        expect(html).toContain('Resumo Mensal');
+        expect(html).toContain('Resumo de Rateio por Usuário');
+        expect(html).toContain('Out/2026');
+        expect(html).toContain('Nov/2026');
+        expect(html).toContain('mode=simplified');
+        expect(html).not.toContain('CPFL Energia');
+        expect(html).not.toContain('Corsan Água');
+    });
+
+    test('GET /reports/export.csv?mode=simplified downloads simplified CSV with -simplificado filename', async () => {
+        const res = await fetch(`${baseUrl}/reports/export.csv?userId=ALL&mode=simplified`);
+        expect(res.status).toBe(200);
+        expect(res.headers.get('content-disposition')).toContain('attachment; filename="relatorio-contas-consolidado-simplificado.csv"');
+
+        const csv = await res.text();
+        expect(csv).toContain('Período;Qtd. Contas;Pago (R$);Pendente (R$);Total (R$)');
+        expect(csv).toContain('10/2026;1;240,00;0,00;240,00');
+        expect(csv).toContain('11/2026;1;0,00;85,50;85,50');
+        expect(csv).not.toContain('CPFL Energia');
+    });
+
+    test('GET /api/reports returns mode and matching exportCsvUrl for simplified and detailed', async () => {
+        const simplifiedRes = await fetch(`${baseUrl}/api/reports?userId=ALL&mode=simplified`);
+        expect(simplifiedRes.status).toBe(200);
+        const simplifiedBody = await simplifiedRes.json();
+        expect(simplifiedBody.report.filters.mode).toBe('simplified');
+        expect(simplifiedBody.report.filters.modeLabel).toBe('Simplificado');
+        expect(simplifiedBody.exportCsvUrl).toContain('mode=simplified');
+
+        const detailedRes = await fetch(`${baseUrl}/api/reports?userId=ALL&mode=detailed`);
+        expect(detailedRes.status).toBe(200);
+        const detailedBody = await detailedRes.json();
+        expect(detailedBody.report.filters.mode).toBe('detailed');
+        expect(detailedBody.report.filters.modeLabel).toBe('Detalhado');
+        expect(detailedBody.exportCsvUrl).not.toContain('mode=simplified');
     });
 
     test('Navbar places Relatórios to the right of Fontes de Dados and before Opções', async () => {

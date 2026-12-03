@@ -2,7 +2,7 @@ import base64Util from '../util/base64Util.js';
 import emailUtils from '../util/emailUtils.js';
 import logger from '../util/logger.js';
 import jsdom from 'jsdom';
-import { findHTMLPart, parseBrazilianCurrency } from './corsanEmailParser.js';
+import { findHTMLPart, parseBrazilianCurrency } from './parserHelpers.js';
 
 export async function fetch(address, subject, period) {
     let startDate = new Date(period.year, period.month, 1)
@@ -24,10 +24,22 @@ export async function fetch(address, subject, period) {
     
     let response = { 
         dueDate: parsedData.vencimento, 
-        value: parsedData.valor 
+        value: parsedData.valor,
+        referencePeriod: parsedData.mesReferencia || undefined,
+        pixCode: parsedData.pixCode || '',
+        barcode: parsedData.barcode || '',
     }
 
     return [response]
+}
+
+export function extractPaymentCodesFromHTML(text) {
+    if (!text) return { pixCode: '', barcode: '' };
+    const pixMatch = text.match(/(000201[0-9A-Za-z.@\-_:/\s]{30,300})/);
+    const cleanPix = pixMatch ? pixMatch[1].replace(/\s+/g, '').trim() : '';
+    const barcodeMatch = text.match(/\b(\d{11,12}[-\s.]?\d[\s.]+\d{11,12}[-\s.]?\d[\s.]+\d{11,12}[-\s.]?\d[\s.]+\d{11,12}[-\s.]?\d|\d{44,48})\b/);
+    const cleanBarcode = barcodeMatch ? barcodeMatch[1].replace(/\s+/g, ' ').trim() : '';
+    return { pixCode: cleanPix, barcode: cleanBarcode };
 }
 
 export function parseEmailData(msg) {
@@ -47,19 +59,26 @@ export function parseEmailData(msg) {
 
 export function parseHTML(text) {
     const dom = new jsdom.JSDOM(text)
-    const elemValor = querySelectorIncludesText(dom, 'span', 'R$')
-    const elemVencimento = elemValor.parentElement.parentElement.previousElementSibling.childNodes[0].childNodes[1]
-    const elemMesReferencia = elemValor.parentElement.parentElement.previousElementSibling.previousElementSibling.childNodes[0].childNodes[1]
-    const elemInstalacao = elemValor.parentElement.parentElement.previousElementSibling.previousElementSibling.previousElementSibling.childNodes[0].childNodes[1]
-    const valor = elemValor.innerHTML.substring(elemValor.innerHTML.indexOf('R$'))
-    const vencimento = elemVencimento.innerHTML.substring(4)
-    const mesReferencia = elemMesReferencia.innerHTML.substring(4)
-    const instalacao = elemInstalacao.innerHTML.substring(4)
-    return { 
-        instalacao, 
-        vencimento : parseDDMMYYYY(vencimento),
-        mesReferencia, 
-        valor : parseBrazilianCurrency(valor.replace(/&nbsp;/gi, ' ').replace(/^R\$\s*/i, '').trim())
+    try {
+        const elemValor = querySelectorIncludesText(dom, 'span', 'R$')
+        const elemVencimento = elemValor.parentElement.parentElement.previousElementSibling.childNodes[0].childNodes[1]
+        const elemMesReferencia = elemValor.parentElement.parentElement.previousElementSibling.previousElementSibling.childNodes[0].childNodes[1]
+        const elemInstalacao = elemValor.parentElement.parentElement.previousElementSibling.previousElementSibling.previousElementSibling.childNodes[0].childNodes[1]
+        const valor = elemValor.innerHTML.substring(elemValor.innerHTML.indexOf('R$'))
+        const vencimento = elemVencimento.innerHTML.substring(4)
+        const mesReferencia = elemMesReferencia.innerHTML.substring(4)
+        const instalacao = elemInstalacao.innerHTML.substring(4)
+        const { pixCode, barcode } = extractPaymentCodesFromHTML(text)
+        return { 
+            instalacao, 
+            vencimento : parseDDMMYYYY(vencimento),
+            mesReferencia, 
+            valor : parseBrazilianCurrency(valor.replace(/&nbsp;/gi, ' ').replace(/^R\$\s*/i, '').trim()),
+            pixCode,
+            barcode,
+        }
+    } finally {
+        dom.window.close()
     }
 }
 

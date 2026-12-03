@@ -1,9 +1,4 @@
-import { describe, test, expect, mock } from 'bun:test';
-
-// Mock Cloudflare environment variables
-process.env.APP_PASSWORD = 'testpassword';
-process.env.CF_ACCESS_TEAM_DOMAIN = 'test.cloudflare.com';
-process.env.CF_ACCESS_AUD = 'test-audience';
+import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
 
 // Mock the JWKS creation to return a mock JWKS
 mock.module('jose', () => ({
@@ -33,6 +28,25 @@ mock.module('jose', () => ({
 
 // Test the authentication logic by simulating the middleware behavior
 describe('Authentication Logic Tests', () => {
+    let prevEnv;
+
+    beforeEach(() => {
+        prevEnv = {
+            APP_PASSWORD: process.env.APP_PASSWORD,
+            CF_ACCESS_TEAM_DOMAIN: process.env.CF_ACCESS_TEAM_DOMAIN,
+            CF_ACCESS_AUD: process.env.CF_ACCESS_AUD,
+        };
+        process.env.APP_PASSWORD = 'testpassword';
+        process.env.CF_ACCESS_TEAM_DOMAIN = 'test.cloudflare.com';
+        process.env.CF_ACCESS_AUD = 'test-audience';
+    });
+
+    afterEach(() => {
+        for (const [key, value] of Object.entries(prevEnv)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    });
     test('admin check works correctly for admin user', async () => {
         // Simulate requireAdmin logic
         const session = {

@@ -28,7 +28,7 @@ services:
     build:
       context: ./volumes/lembrador-contas
       dockerfile: Dockerfile
-    command: sh -c 'bun install --frozen-lockfile --production && exec sh ./scripts/start-container.sh bun ./src/bin/www'
+    command: sh -c 'bun install --frozen-lockfile --production && exec sh ./scripts/start-container.sh bun --smol ./src/bin/www'
     working_dir: /root/lembrador-contas
     restart: unless-stopped
     depends_on:
@@ -44,6 +44,13 @@ services:
       - VAPID_MAILTO=${VAPID_MAILTO}
       - CF_ACCESS_TEAM_DOMAIN=${CF_ACCESS_TEAM_DOMAIN}
       - CF_ACCESS_AUD=${CF_ACCESS_AUD}
+      - CORSAN_CLIENT_ID=${CORSAN_CLIENT_ID}
+      - CORSAN_API_SCOPE=${CORSAN_API_SCOPE}
+      - CORSAN_APIM_SUBSCRIPTION_KEY=${CORSAN_APIM_SUBSCRIPTION_KEY}
+      - CORSAN_TENANT_ID=${CORSAN_TENANT_ID}
+      - CORSAN_CPF=${CORSAN_CPF}
+      - CORSAN_MATRICULA=${CORSAN_MATRICULA}
+      - CORSAN_REFRESH_TOKEN=${CORSAN_REFRESH_TOKEN}
     ports:
       - 9090:9090
       - 9091:9091

@@ -55,3 +55,36 @@ export const ReminderStatusEnum = {
     PAYD: 'Pago',
     CANCELED: 'Cancelado'
 }
+
+export const NotificationReasonEnum = {
+    UPCOMING_DUE: 'Vencimento próximo',
+    DUE_TODAY: 'Vence hoje',
+    OVERDUE: 'Conta vencida',
+    BILL_SYNCED: 'Nova conta sincronizada',
+    SHARED_BILL_PAID: 'Alteração em conta compartilhada',
+    PERIOD_CLOSED: 'Período quitado',
+    SYNC_FAILED: 'Falha na sincronização',
+    DIGEST: 'Resumo periódico',
+    TEST: 'Notificação de teste'
+}
+
+export const NotificationGroupingEnum = {
+    INDIVIDUAL: 'Individual (1 por conta)',
+    DAILY_GROUPED: 'Agrupado por envio'
+}
+
+export const NotificationBillScopeEnum = {
+    MINE: 'Apenas minhas contas',
+    ALL: 'Todas as contas da casa'
+}
+
+export const NotificationDigestFrequencyEnum = {
+    DAILY: 'Diário',
+    WEEKLY: 'Semanal'
+}
+
+export const NotificationDeliveryStatusEnum = {
+    DELIVERED: 'Entregue',
+    FAILED: 'Falhou',
+    SKIPPED: 'Ignorado'
+}

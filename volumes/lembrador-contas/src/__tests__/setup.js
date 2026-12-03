@@ -4,7 +4,7 @@ import { mock } from 'bun:test';
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-for-testing';
 
 // Ensure APP_PASSWORD is unset for tests so requireAuth calls next() immediately
-process.env.APP_PASSWORD = undefined;
+delete process.env.APP_PASSWORD;
 
 // Mock CSRF middleware to allow POST requests in tests
 mock.module('../middleware/csrf.js', () => ({
@@ -57,6 +57,7 @@ export const mockData = {
     apis: [],
     pushSubscriptions: [],
     reminders: [],
+    notificationPreferences: [],
 };
 
 export function resetMockData() {
@@ -68,6 +69,7 @@ export function resetMockData() {
     mockData.apis.length = 0;
     mockData.pushSubscriptions.length = 0;
     mockData.reminders.length = 0;
+    mockData.notificationPreferences.length = 0;
 }
 
 // Prevent db.js from connecting to MongoDB during tests
@@ -115,7 +117,9 @@ mock.module('../db.js', () => {
         static findOneAndUpdate(query, update) {
             const existing = mockData.activeBills.find(x =>
                 (query?._id && x._id?.toString?.() === query._id.toString?.()) ||
-                (query?.name && x.name === query.name && (!query.dueDate || x.dueDate?.getTime?.() === query.dueDate?.getTime?.()))
+                (query?.name && x.name === query.name &&
+                    (!query.referencePeriod || x.referencePeriod === query.referencePeriod) &&
+                    (!query.dueDate || x.dueDate?.getTime?.() === query.dueDate?.getTime?.()))
             );
             const setFields = update?.$set || (update?.$setOnInsert ? {} : update || {});
             const insertFields = !existing ? (update?.$setOnInsert || {}) : {};
@@ -132,8 +136,24 @@ mock.module('../db.js', () => {
             }
             return makeQuery(null);
         }
-        static deleteMany()             { return makeQuery({ deletedCount: 0 }); }
-        static collection = makeMockCollection('activeBills', { createIndex: () => Promise.resolve() });
+        static deleteMany(query) {
+            if (query?._id?.$in && Array.isArray(query._id.$in)) {
+                const idSet = new Set(query._id.$in.map(id => String(id)));
+                let deletedCount = 0;
+                for (let i = mockData.activeBills.length - 1; i >= 0; i--) {
+                    if (idSet.has(String(mockData.activeBills[i]._id))) {
+                        mockData.activeBills.splice(i, 1);
+                        deletedCount++;
+                    }
+                }
+                return makeQuery({ deletedCount });
+            }
+            return makeQuery({ deletedCount: 0 });
+        }
+        static collection = makeMockCollection('activeBills', {
+            createIndex: () => Promise.resolve(),
+            dropIndex: () => Promise.resolve(),
+        });
     }
 
     class MockBill {
@@ -205,10 +225,47 @@ mock.module('../db.js', () => {
     const leanChain = { lean: () => execChain };
     class MockPushNotificationSubscription {
         constructor(data) { Object.assign(this, data); }
-        save() { return Promise.resolve(this); }
-        static find()                  { return makeQuery(mockData.pushSubscriptions); }
-        static findById()              { return makeQuery(null); }
-        static findOne(query)          { const s = mockData.pushSubscriptions.find(x => x.endpoint === query?.endpoint); return makeQuery(s || null); }
+        save() {
+            if (!this._id) this._id = `mock-sub-${mockData.pushSubscriptions.length + 1}`;
+            const idx = mockData.pushSubscriptions.findIndex(x => x._id === this._id || x.endpoint === this.endpoint);
+            if (idx >= 0) mockData.pushSubscriptions[idx] = this;
+            else mockData.pushSubscriptions.push(this);
+            return Promise.resolve(this);
+        }
+        static find(query) {
+            if (!query || Object.keys(query).length === 0) return makeQuery(mockData.pushSubscriptions);
+            const filtered = mockData.pushSubscriptions.filter(x => {
+                if (query.endpoint && x.endpoint !== query.endpoint) return false;
+                if (query.userId && String(x.userId) !== String(query.userId)) return false;
+                return true;
+            });
+            return makeQuery(filtered);
+        }
+        static findById(id) {
+            const s = mockData.pushSubscriptions.find(x => String(x._id) === String(id));
+            return makeQuery(s || null);
+        }
+        static findOne(query)          { const s = mockData.pushSubscriptions.find(x => x.endpoint === query?.endpoint || (query?._id && String(x._id) === String(query._id))); return makeQuery(s || null); }
+        static findOneAndUpdate(query, update) {
+            const existing = mockData.pushSubscriptions.find(x =>
+                (query?._id && String(x._id) === String(query._id)) ||
+                (query?.endpoint && x.endpoint === query.endpoint)
+            );
+            const setFields = update?.$set || update || {};
+            if (existing) {
+                Object.assign(existing, setFields);
+                return makeQuery(existing);
+            }
+            return makeQuery(null);
+        }
+        static findOneAndDelete(query) {
+            const idx = mockData.pushSubscriptions.findIndex(x => String(x._id) === String(query?._id));
+            if (idx >= 0) {
+                const [deleted] = mockData.pushSubscriptions.splice(idx, 1);
+                return makeQuery(deleted);
+            }
+            return makeQuery(null);
+        }
         static deleteMany()            { return leanChain; }
         static deleteOne({ _id })      { const idx = mockData.pushSubscriptions.findIndex(x => x._id == _id); if (idx !== -1) mockData.pushSubscriptions.splice(idx, 1); return Promise.resolve({ deletedCount: 1 }); }
         static create()                { return Promise.resolve({}); }
@@ -221,8 +278,64 @@ mock.module('../db.js', () => {
         static find()                  { return makeQuery(mockData.reminders); }
         static findById()              { return makeQuery(null); }
         static findOneAndUpdate()      { return makeQuery(null); }
-        static deleteMany()            { return leanChain; }
+        static deleteMany(query) {
+            if (!query || Object.keys(query).length === 0) {
+                const count = mockData.reminders.length;
+                mockData.reminders.length = 0;
+                return makeQuery({ deletedCount: count });
+            }
+            if (query.userId) {
+                let count = 0;
+                for (let i = mockData.reminders.length - 1; i >= 0; i--) {
+                    if (String(mockData.reminders[i].userId) === String(query.userId)) {
+                        mockData.reminders.splice(i, 1);
+                        count++;
+                    }
+                }
+                return makeQuery({ deletedCount: count });
+            }
+            return leanChain;
+        }
         static collection = makeMockCollection('reminders');
+    }
+
+    class MockNotificationPreference {
+        constructor(data) { Object.assign(this, data); }
+        save() {
+            if (!this._id) this._id = `mock-pref-${mockData.notificationPreferences.length + 1}`;
+            const idx = mockData.notificationPreferences.findIndex(x => x.scopeKey === this.scopeKey);
+            if (idx >= 0) mockData.notificationPreferences[idx] = this;
+            else mockData.notificationPreferences.push(this);
+            return Promise.resolve(this);
+        }
+        static find() { return makeQuery(mockData.notificationPreferences); }
+        static findOne(query) {
+            const p = mockData.notificationPreferences.find(x =>
+                (query?.scopeKey && x.scopeKey === query.scopeKey) ||
+                (query?.userId && String(x.userId) === String(query.userId))
+            );
+            return makeQuery(p || null);
+        }
+        static findOneAndUpdate(query, update, options) {
+            const existing = mockData.notificationPreferences.find(x => x.scopeKey === query?.scopeKey);
+            const setFields = update?.$set || update || {};
+            if (existing) {
+                Object.assign(existing, setFields);
+                return makeQuery(existing);
+            }
+            if (options?.upsert) {
+                const created = {
+                    _id: `mock-pref-${mockData.notificationPreferences.length + 1}`,
+                    ...(update?.$setOnInsert || {}),
+                    ...setFields,
+                    scopeKey: query?.scopeKey || setFields.scopeKey,
+                };
+                mockData.notificationPreferences.push(created);
+                return makeQuery(created);
+            }
+            return makeQuery(null);
+        }
+        static collection = makeMockCollection('notificationPreferences');
     }
 
     // Return the default export object that db.js provides
@@ -239,6 +352,7 @@ mock.module('../db.js', () => {
             API: MockAPI,
             BillReminder: MockBillReminder,
             PushNotificationSubscription: MockPushNotificationSubscription,
+            NotificationPreference: MockNotificationPreference,
             PeriodFilterEnum: {
                 ALL: 'Todos',
                 CURRENT_AND_FUTURE: 'Mês atual e futuros',

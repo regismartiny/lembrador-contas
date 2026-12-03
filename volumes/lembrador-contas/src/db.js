@@ -8,6 +8,7 @@ import { Table } from './models/Table.js'
 import { API } from './models/API.js'
 import { PushNotificationSubscription } from './models/PushNotificationSubscription.js'
 import { BillReminder } from './models/BillReminder.js'
+import { NotificationPreference } from './models/NotificationPreference.js'
 import { Bill } from './models/Bill.js'
 
 import {
@@ -20,6 +21,11 @@ import {
     ActiveBillStatusEnum,
     DataTypeEnum,
     DataParserEnum,
+    NotificationReasonEnum,
+    NotificationGroupingEnum,
+    NotificationBillScopeEnum,
+    NotificationDigestFrequencyEnum,
+    NotificationDeliveryStatusEnum,
 } from './enums.js'
 
 export async function connectDB() {
@@ -35,7 +41,11 @@ export async function connectDB() {
     const options = {
         user: DB_USER,
         pass: DB_PASS,
-        dbName: DB_NAME
+        dbName: DB_NAME,
+        maxPoolSize: parseInt(process.env.MONGODB_MAX_POOL_SIZE || '10', 10),
+        minPoolSize: 1,
+        maxIdleTimeMS: 30000,
+        serverSelectionTimeoutMS: 10000,
     }
 
     const dbUrl = `mongodb://${DB_ADDRESS}:${DB_PORT}`
@@ -63,6 +73,7 @@ export default {
     API,
     PushNotificationSubscription,
     BillReminder,
+    NotificationPreference,
     Bill,
     PeriodFilterEnum,
     StatusEnum,
@@ -73,4 +84,9 @@ export default {
     ActiveBillStatusEnum,
     DataTypeEnum,
     DataParserEnum,
+    NotificationReasonEnum,
+    NotificationGroupingEnum,
+    NotificationBillScopeEnum,
+    NotificationDigestFrequencyEnum,
+    NotificationDeliveryStatusEnum,
 }

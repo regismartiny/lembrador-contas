@@ -42,6 +42,7 @@ async function loadReportContext(query) {
             userId,
             startPeriod: query.startPeriod || '',
             endPeriod: query.endPeriod || '',
+            mode: query.mode || 'detailed',
         },
         statusEnum: db.ActiveBillStatusEnum,
         paymentEnum: db.PaymentTypeEnum,
@@ -69,8 +70,9 @@ function buildCsvFilename(filters) {
     if (filters.startPeriod) rangeParts.push(filters.startPeriod);
     if (filters.endPeriod) rangeParts.push(filters.endPeriod);
     const rangeSuffix = rangeParts.length > 0 ? `-${rangeParts.join('-a-')}` : '';
+    const modeSuffix = filters.mode === 'simplified' ? '-simplificado' : '';
 
-    return `relatorio-contas-${slug}${rangeSuffix}.csv`;
+    return `relatorio-contas-${slug}${rangeSuffix}${modeSuffix}.csv`;
 }
 
 /* GET Reports page. */
@@ -87,6 +89,7 @@ router.get('/', asyncHandler(async function (req, res) {
     if (req.query.userId) exportParams.set('userId', String(req.query.userId));
     if (report.filters.startPeriod) exportParams.set('startPeriod', report.filters.startPeriod);
     if (report.filters.endPeriod) exportParams.set('endPeriod', report.filters.endPeriod);
+    if (report.filters.mode === 'simplified') exportParams.set('mode', 'simplified');
     const exportQueryString = exportParams.toString();
 
     res.render('report/index', {

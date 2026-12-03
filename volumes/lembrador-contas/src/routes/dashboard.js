@@ -8,6 +8,13 @@ import billProcessing from '../util/billProcessing.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import { validateBody } from '../middleware/validate.js';
+import {
+    getBillPeriodKey,
+    getClosedPeriodsFromDb,
+    isPeriodClosedInDb,
+    hasClosedPeriodConfirmation,
+    buildClosedPeriodError,
+} from '../util/periodLock.js';
 
 const router = express.Router();
 
@@ -43,7 +50,15 @@ router.get('/', asyncHandler(async function (req, res) {
         .filter(user => !user.status || user.status === 'ACTIVE' || billUserIds.has(user._id.toString()))
         .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
 
-    const lastUpdate = activeBills.sort((a,b)=>(b.updated_at?.getTime?.() || 0)-(a.updated_at?.getTime?.() || 0))[0]?.updated_at;
+    let lastUpdate = undefined
+    let maxUpdatedMs = 0
+    for (const bill of activeBills) {
+        const ms = bill.updated_at?.getTime?.() || 0
+        if (ms > maxUpdatedMs) {
+            maxUpdatedMs = ms
+            lastUpdate = bill.updated_at
+        }
+    }
 
     const sessionEmail = req.session.email || ''
     const loggedUser = sessionEmail ? users.find(u => u.email === sessionEmail) : null
@@ -76,7 +91,9 @@ router.get('/user-bill-list', asyncHandler(async function (req, res) {
     let periodFilter = req.query.periodFilter
     const sessionEmail = req.session?.email || ''
     const currentUser = sessionEmail ? await db.User.findOne({ email: sessionEmail }).lean() : null
-    const isAdmin = !!currentUser?.admin
+    const rawPass = process.env.APP_PASSWORD
+    const authDisabled = !rawPass || rawPass === 'undefined' || rawPass.trim() === ''
+    const isAdmin = authDisabled ? true : !!currentUser?.admin
 
     if (!userId || userId == 'null') {
         const allUsers = await db.User.find({}).lean()
@@ -183,12 +200,17 @@ router.get('/user-bill-list', asyncHandler(async function (req, res) {
 
 /* Process bills. */
 router.post('/processBills', requireAdmin, asyncHandler(async function (req, res) {
-    const bills = await db.Bill.find()
-    const result = await billProcessing.processBills(bills, req.query.periods)
+    const bills = await db.Bill.find().lean()
+    const allowClosedPeriods = hasClosedPeriodConfirmation(req)
+    const result = await billProcessing.processBills(bills, req.query.periods, null, { allowClosedPeriods })
     if (result?.skipped) {
         return res.status(409).json({ error: 'Processamento já em andamento.' })
     }
-    res.json({ success: true })
+    res.json({
+        success: true,
+        skippedClosedCount: result.skippedClosedCount || 0,
+        skippedClosedPeriods: result.skippedClosedPeriods || [],
+    })
 }));
 
 /* GET New ActiveBill page. */
@@ -229,11 +251,16 @@ router.post('/active-bills/add', requireAdmin, validateBody({
     const users = Array.isArray(req.body.users) ? req.body.users : req.body.users ? [req.body.users] : []
     const now = new Date()
     const defaultReferencePeriod = `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`
+    const parsedDueDate = dueDate ? new Date(dueDate) : undefined
+    const targetPeriod = getBillPeriodKey({ dueDate: parsedDueDate, referencePeriod: referencePeriod || defaultReferencePeriod })
+    if (targetPeriod && await isPeriodClosedInDb(targetPeriod) && !hasClosedPeriodConfirmation(req)) {
+        return res.status(423).json(buildClosedPeriodError([targetPeriod]))
+    }
 
     const activeBill = new db.ActiveBill({
         users,
         name,
-        dueDate: dueDate ? new Date(dueDate) : undefined,
+        dueDate: parsedDueDate,
         value: parsedValue.value,
         icon,
         status: status || 'UNPAID',
@@ -278,6 +305,14 @@ router.post('/active-bills/update', requireAdmin, validateBody({
         return res.status(400).json({ error: 'Valor inválido.' })
     }
     const users = Array.isArray(req.body.users) ? req.body.users : req.body.users ? [req.body.users] : []
+    const existing = await db.ActiveBill.findById(id).lean()
+    const closedSet = await getClosedPeriodsFromDb()
+    const existingPeriod = existing ? getBillPeriodKey(existing) : ''
+    const targetPeriod = getBillPeriodKey({ dueDate: dueDate ? new Date(dueDate) : existing?.dueDate, referencePeriod: referencePeriod || existing?.referencePeriod })
+    const affectedClosed = [existingPeriod, targetPeriod].filter(p => p && closedSet.has(p))
+    if (affectedClosed.length > 0 && !hasClosedPeriodConfirmation(req)) {
+        return res.status(423).json(buildClosedPeriodError(affectedClosed))
+    }
 
     await db.ActiveBill.findOneAndUpdate(
         { _id: id },
@@ -300,6 +335,13 @@ router.post('/active-bills/update', requireAdmin, validateBody({
 
 /* POST Remove ActiveBill. */
 router.post('/active-bills/remove/:id', requireAdmin, validateObjectId('id'), asyncHandler(async function (req, res) {
+    const existing = await db.ActiveBill.findById(req.params.id).lean()
+    if (existing) {
+        const existingPeriod = getBillPeriodKey(existing)
+        if (existingPeriod && await isPeriodClosedInDb(existingPeriod) && !hasClosedPeriodConfirmation(req)) {
+            return res.status(423).json(buildClosedPeriodError([existingPeriod]))
+        }
+    }
     await db.ActiveBill.findOneAndDelete({ _id: req.params.id })
     res.redirect('/dashboard')
 }));
@@ -319,6 +361,11 @@ router.post('/deleteProcessed', requireAdmin, asyncHandler(async function (req, 
     }
     const referencePeriods = periods.map(p => String(p.month + 1).padStart(2, '0') + '/' + p.year)
     if (referencePeriods.length > 0) {
+        const closedSet = await getClosedPeriodsFromDb()
+        const affectedClosed = referencePeriods.filter(p => closedSet.has(p))
+        if (affectedClosed.length > 0 && !hasClosedPeriodConfirmation(req)) {
+            return res.status(423).json(buildClosedPeriodError(affectedClosed))
+        }
         await db.ActiveBill.deleteMany({ referencePeriod: { $in: referencePeriods } })
     }
     res.redirect('/dashboard')
@@ -326,6 +373,13 @@ router.post('/deleteProcessed', requireAdmin, asyncHandler(async function (req, 
 
 /* Mark bill as PAID. */
 router.post('/paybill/:id', requireAdmin, validateObjectId('id'), asyncHandler(async function (req, res) {
+    const existing = await db.ActiveBill.findById(req.params.id).lean()
+    if (existing) {
+        const existingPeriod = getBillPeriodKey(existing)
+        if (existingPeriod && await isPeriodClosedInDb(existingPeriod) && !hasClosedPeriodConfirmation(req)) {
+            return res.status(423).json(buildClosedPeriodError([existingPeriod]))
+        }
+    }
     await db.ActiveBill.findOneAndUpdate({ _id: req.params.id }, { $set: { status: 'PAID' } }, { new: true })
     res.redirect('/dashboard')
 }));

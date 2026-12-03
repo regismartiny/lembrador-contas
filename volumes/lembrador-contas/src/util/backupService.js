@@ -81,11 +81,19 @@ export const BACKUP_COLLECTIONS = [
         getModel: () => db.PushNotificationSubscription,
         requiredStringFields: ['endpoint'],
     },
+    {
+        key: 'notificationPreferences',
+        label: 'Preferências de Notificação',
+        collection: 'notificationpreferencecollection',
+        file: 'collections/notificationPreferences.json',
+        getModel: () => db.NotificationPreference,
+        requiredStringFields: ['scopeKey'],
+    },
 ];
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const DATE_FIELDS = new Set(['dueDate', 'notifiedAt', 'expirationTime', 'created_at', 'updated_at']);
-const OBJECT_ID_REF_FIELDS = new Set(['activeBill']);
+const DATE_FIELDS = new Set(['dueDate', 'paidAt', 'notifiedAt', 'expirationTime', 'mutedUntil', 'lastUsedAt', 'created_at', 'updated_at']);
+const OBJECT_ID_REF_FIELDS = new Set(['activeBill', 'billId', 'userId']);
 
 function sanitizeValue(value) {
     if (value === null || value === undefined) return value;
@@ -258,17 +266,25 @@ async function mergeCollectionDocs(Model, docs) {
     }
 }
 
+async function countCollectionDocs(Model) {
+    if (typeof Model.countDocuments === 'function') {
+        return await Model.countDocuments({});
+    }
+    const docs = await fetchCollectionDocs(Model);
+    return docs.length;
+}
+
 /**
  * Returns current document counts for every backed-up collection.
  */
 export async function getDatabaseStats() {
     const items = await Promise.all(
         BACKUP_COLLECTIONS.map(async (descriptor) => {
-            const docs = await fetchCollectionDocs(descriptor.getModel());
+            const count = await countCollectionDocs(descriptor.getModel());
             return {
                 key: descriptor.key,
                 label: descriptor.label,
-                count: docs.length,
+                count,
             };
         })
     );

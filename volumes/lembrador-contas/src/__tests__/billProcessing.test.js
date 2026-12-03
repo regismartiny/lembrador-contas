@@ -152,8 +152,17 @@ describe('processBills', () => {
             _id: 'paid-bill-1',
             name: 'Internet',
             dueDate,
+            referencePeriod: '03/2026',
             value: 100,
             status: 'PAID',
+            updated_at: oldUpdatedAt,
+        }, {
+            _id: 'unpaid-bill-2',
+            name: 'Água',
+            dueDate,
+            referencePeriod: '03/2026',
+            value: 80,
+            status: 'UNPAID',
             updated_at: oldUpdatedAt,
         });
         mockData.tables.push({
@@ -231,6 +240,48 @@ describe('processBills', () => {
         const [r1, r2] = await Promise.all([p1, p2]);
         expect(r1.skipped).toBe(false);
         expect(r2.skipped).toBe(true);
+    });
+
+    test('updates existing activeBill in place without duplicating when dueDate changes for same referencePeriod', async () => {
+        mockData.tables.length = 0;
+        mockData.activeBills.length = 0;
+        // Legacy record created with +1 month shifted dueDate (03/12) for Nov/26 (11/2026)
+        mockData.activeBills.push({
+            _id: 'legacy-tv-bill',
+            name: 'TV - TCL 65C6K - Magalu (1/1)',
+            dueDate: new Date(2026, 11, 3), // 03/12/2026 (buggy legacy date)
+            referencePeriod: '11/2026',
+            value: 300,
+            status: 'PAID',
+            updated_at: new Date(2026, 10, 1),
+        });
+        mockData.tables.push({
+            _id: 'table-tv',
+            data: [{ period: { month: 11, year: 2026 }, value: 300 }],
+        });
+
+        const bills = [{
+            name: 'TV - TCL 65C6K - Magalu',
+            valueSourceType: 'TABLE',
+            valueSourceId: 'table-tv',
+            dueDay: 3,
+            type: 'PURCHASE',
+            users: [],
+            icon: null,
+            paymentType: 'PIX',
+        }];
+
+        await billProcessing.processBills(bills, JSON.stringify([{ month: 10, year: 2026 }]));
+
+        expect(mockData.activeBills).toHaveLength(1);
+        expect(mockData.activeBills[0]._id).toBe('legacy-tv-bill');
+        expect(mockData.activeBills[0].dueDate.getFullYear()).toBe(2026);
+        expect(mockData.activeBills[0].dueDate.getMonth()).toBe(10); // November (03/11)
+        expect(mockData.activeBills[0].dueDate.getDate()).toBe(3);
+        expect(mockData.activeBills[0].status).toBe('PAID');
+
+        mockData.tables.length = 0;
+        mockData.activeBills.length = 0;
     });
 });
 
