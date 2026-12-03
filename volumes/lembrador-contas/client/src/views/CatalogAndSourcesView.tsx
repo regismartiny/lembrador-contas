@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Plus,
   Edit3,
@@ -26,6 +26,7 @@ import type {
   BillType,
   TableEntry,
   CorsanOAuthStatus,
+  EntityStatus,
 } from '../types';
 import { formatBRL, getInitials, getAvatarGradient } from '../lib/format';
 import { apiFetch } from '../lib/api';
@@ -46,6 +47,9 @@ const CORSAN_CONSOLE_SNIPPET =
   "(()=>{const a=[...Object.values(localStorage),...Object.values(sessionStorage)];const t=a.map(v=>{try{return JSON.parse(v)}catch{return null}}).find(x=>x?.credentialType==='RefreshToken')?.secret;if(t){copy(t);return `Copiado! (${t.length} chars)`}return 'RefreshToken não encontrado — verifique se está logado em cliente.corsan.com.br'})()";
 
 type SubTab = 'BILLS' | 'TABLES' | 'EMAILS' | 'APIS';
+type StatusFilter = 'ACTIVE' | 'INACTIVE' | 'ALL';
+
+const isEntityActive = (status?: EntityStatus) => (status || 'ACTIVE') === 'ACTIVE';
 
 export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
   bills,
@@ -59,6 +63,7 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
   onRefresh,
 }) => {
   const [subTab, setSubTab] = useState<SubTab>('BILLS');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ACTIVE');
   const [testResult, setTestResult] = useState<{ id: string; text: string; ok: boolean } | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
 
@@ -521,6 +526,69 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
     return apis.map(a => ({ id: a._id, label: `${a.name} (${a.method})` }));
   };
 
+  const matchesStatus = (status?: EntityStatus) => {
+    if (statusFilter === 'ALL') return true;
+    const active = isEntityActive(status);
+    return statusFilter === 'ACTIVE' ? active : !active;
+  };
+
+  const filteredBills = useMemo(
+    () => bills.filter(b => matchesStatus(b.status)),
+    [bills, statusFilter]
+  );
+  const filteredTables = useMemo(
+    () => tables.filter(t => matchesStatus(t.status)),
+    [tables, statusFilter]
+  );
+  const filteredEmails = useMemo(
+    () => emails.filter(em => matchesStatus(em.status)),
+    [emails, statusFilter]
+  );
+  const filteredApis = useMemo(
+    () => apis.filter(ap => matchesStatus(ap.status)),
+    [apis, statusFilter]
+  );
+
+  const currentTabStatusCounts = useMemo(() => {
+    const items: Array<{ status?: EntityStatus }> =
+      subTab === 'BILLS'
+        ? bills
+        : subTab === 'TABLES'
+        ? tables
+        : subTab === 'EMAILS'
+        ? emails
+        : apis;
+    const active = items.filter(item => isEntityActive(item.status)).length;
+    return {
+      active,
+      inactive: items.length - active,
+      total: items.length,
+    };
+  }, [subTab, bills, tables, emails, apis]);
+
+  const renderEmptyState = (entityPlural: string, totalCount: number) => (
+    <div className="rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)] p-8 text-center space-y-2.5">
+      <p className="text-sm font-bold">
+        {totalCount === 0
+          ? `Nenhum registro em ${entityPlural}.`
+          : statusFilter === 'ACTIVE'
+          ? `Nenhum item ativo em ${entityPlural}.`
+          : statusFilter === 'INACTIVE'
+          ? `Nenhum item inativo em ${entityPlural}.`
+          : `Nenhum registro em ${entityPlural}.`}
+      </p>
+      {totalCount > 0 && statusFilter !== 'ALL' && (
+        <button
+          type="button"
+          onClick={() => setStatusFilter('ALL')}
+          className="px-3.5 py-1.5 rounded-xl bg-[var(--wallet-elevated)] hover:bg-violet-600/20 text-xs font-bold text-[var(--wallet-text)] cursor-pointer transition"
+        >
+          Mostrar todos ({totalCount})
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -554,38 +622,70 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
         )}
       </div>
 
-      {/* Sub-Navigation Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-        {[
-          { id: 'BILLS' as SubTab, label: `Contas (${bills.length})`, icon: Layers },
-          { id: 'TABLES' as SubTab, label: `Tabelas (${tables.length})`, icon: Table2 },
-          { id: 'EMAILS' as SubTab, label: `Gmail OAuth (${emails.length})`, icon: Mail },
-          { id: 'APIS' as SubTab, label: `APIs HTTP (${apis.length})`, icon: Globe },
-        ].map(tab => {
-          const Icon = tab.icon;
-          const active = subTab === tab.id;
-          return (
+      {/* Sub-Navigation Pills & Status Filter */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+          {[
+            { id: 'BILLS' as SubTab, label: `Contas (${filteredBills.length})`, icon: Layers },
+            { id: 'TABLES' as SubTab, label: `Tabelas (${filteredTables.length})`, icon: Table2 },
+            { id: 'EMAILS' as SubTab, label: `Gmail OAuth (${filteredEmails.length})`, icon: Mail },
+            { id: 'APIS' as SubTab, label: `APIs HTTP (${filteredApis.length})`, icon: Globe },
+          ].map(tab => {
+            const Icon = tab.icon;
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSubTab(tab.id)}
+                className={`px-4 py-2 rounded-2xl text-xs font-bold flex items-center gap-2 shrink-0 transition cursor-pointer ${
+                  active
+                    ? 'bg-violet-600 text-white shadow-md shadow-violet-600/25'
+                    : 'bg-[var(--wallet-surface)] border border-[var(--wallet-border)] text-[var(--wallet-muted)] hover:text-[var(--wallet-text)]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          role="group"
+          aria-label="Filtrar por status"
+          className="flex items-center gap-1.5 bg-[var(--wallet-surface)] border border-[var(--wallet-border)] p-1 rounded-2xl self-start"
+        >
+          {(
+            [
+              { id: 'ACTIVE', label: `Ativos (${currentTabStatusCounts.active})` },
+              { id: 'INACTIVE', label: `Inativos (${currentTabStatusCounts.inactive})` },
+              { id: 'ALL', label: `Todos (${currentTabStatusCounts.total})` },
+            ] as const
+          ).map(option => (
             <button
-              key={tab.id}
+              key={option.id}
               type="button"
-              onClick={() => setSubTab(tab.id)}
-              className={`px-4 py-2 rounded-2xl text-xs font-bold flex items-center gap-2 shrink-0 transition cursor-pointer ${
-                active
-                  ? 'bg-violet-600 text-white shadow-md shadow-violet-600/25'
-                  : 'bg-[var(--wallet-surface)] border border-[var(--wallet-border)] text-[var(--wallet-muted)] hover:text-[var(--wallet-text)]'
+              onClick={() => setStatusFilter(option.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                statusFilter === option.id
+                  ? 'bg-[var(--wallet-elevated)] text-[var(--wallet-text)] shadow-xs'
+                  : 'text-[var(--wallet-muted)] hover:text-[var(--wallet-text)]'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              {tab.label}
+              {option.label}
             </button>
-          );
-        })}
+          ))}
+        </div>
       </div>
 
       {/* SUBTAB 1: CONFIGURED BILLS */}
-      {subTab === 'BILLS' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {bills.map(b => (
+      {subTab === 'BILLS' &&
+        (filteredBills.length === 0 ? (
+          renderEmptyState('Contas', bills.length)
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {filteredBills.map(b => (
             <div
               key={b._id}
               className="rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)] p-4 flex items-center justify-between gap-3"
@@ -648,23 +748,33 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
             </div>
           ))}
         </div>
-      )}
+        ))}
 
       {/* SUBTAB 2: TABLES */}
-      {subTab === 'TABLES' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {tables.map(t => (
-            <div
-              key={t._id}
-              className="rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)] p-4 space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-extrabold">{t.name}</h3>
-                  <div className="text-xs text-[var(--wallet-muted)]">
-                    {t.data?.length || 0} competência(s) cadastrada(s)
+      {subTab === 'TABLES' &&
+        (filteredTables.length === 0 ? (
+          renderEmptyState('Tabelas', tables.length)
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {filteredTables.map(t => (
+              <div
+                key={t._id}
+                className="rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)] p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-extrabold">{t.name}</h3>
+                      {t.status === 'INACTIVE' && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400 text-[10px] font-bold">
+                          Inativa
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-[var(--wallet-muted)]">
+                      {t.data?.length || 0} competência(s) cadastrada(s)
+                    </div>
                   </div>
-                </div>
                 {isAdmin && (
                   <div className="flex items-center gap-1">
                     <button
@@ -698,19 +808,29 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
             </div>
           ))}
         </div>
-      )}
+        ))}
 
       {/* SUBTAB 3: EMAILS */}
-      {subTab === 'EMAILS' && (
-        <div className="space-y-3">
-          {emails.map(em => (
-            <div
-              key={em._id}
-              className="rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)] p-4 space-y-2.5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-extrabold">{em.address}</h3>
+      {subTab === 'EMAILS' &&
+        (filteredEmails.length === 0 ? (
+          renderEmptyState('Gmail OAuth', emails.length)
+        ) : (
+          <div className="space-y-3">
+            {filteredEmails.map(em => (
+              <div
+                key={em._id}
+                className="rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)] p-4 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-extrabold">{em.address}</h3>
+                      {em.status === 'INACTIVE' && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400 text-[10px] font-bold">
+                          Inativo
+                        </span>
+                      )}
+                    </div>
                   <div className="text-xs text-[var(--wallet-muted)]">
                     Assunto: <strong>{em.subject}</strong> · Parser:{' '}
                     <code className="font-mono text-violet-400">{em.dataParser}</code>
@@ -780,24 +900,32 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
             </div>
           ))}
         </div>
-      )}
+        ))}
 
       {/* SUBTAB 4: APIS */}
-      {subTab === 'APIS' && (
-        <div className="space-y-3">
-          {apis.map(ap => (
-            <div
-              key={ap._id}
-              className="rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)] p-4 space-y-2.5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-300 font-mono text-[10px] font-bold">
-                      {ap.method}
-                    </span>
-                    <h3 className="text-sm font-extrabold truncate">{ap.name}</h3>
-                  </div>
+      {subTab === 'APIS' &&
+        (filteredApis.length === 0 ? (
+          renderEmptyState('APIs HTTP', apis.length)
+        ) : (
+          <div className="space-y-3">
+            {filteredApis.map(ap => (
+              <div
+                key={ap._id}
+                className="rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)] p-4 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-300 font-mono text-[10px] font-bold">
+                        {ap.method}
+                      </span>
+                      <h3 className="text-sm font-extrabold truncate">{ap.name}</h3>
+                      {ap.status === 'INACTIVE' && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400 text-[10px] font-bold">
+                          Inativa
+                        </span>
+                      )}
+                    </div>
                   <div className="text-xs text-[var(--wallet-muted)] truncate mt-0.5">
                     {ap.url} → <code className="font-mono text-emerald-400">{ap.value}</code>
                   </div>
@@ -844,7 +972,7 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
             </div>
           ))}
         </div>
-      )}
+        ))}
 
       {/* MODAL: BILL */}
       {billModalOpen && (
