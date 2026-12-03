@@ -220,3 +220,115 @@ export interface ReportSummaryResponse {
   generatedAt: string;
   exportCsvUrl: string;
 }
+
+export type NotificationGrouping = 'INDIVIDUAL' | 'DAILY_GROUPED';
+export type NotificationBillScope = 'MINE' | 'ALL';
+export type NotificationDigestFrequency = 'DAILY' | 'WEEKLY';
+
+export interface NotificationPreferences {
+  enabled: boolean;
+  mutedUntil: string | null;
+  triggers: {
+    upcomingDue: {
+      enabled: boolean;
+      daysBefore: number[];
+    };
+    dueToday: {
+      enabled: boolean;
+    };
+    overdue: {
+      enabled: boolean;
+      repeatEveryDays: number;
+      maxRepeats: number;
+    };
+    billSynced: {
+      enabled: boolean;
+    };
+    sharedBillPaid: {
+      enabled: boolean;
+    };
+    periodClosed: {
+      enabled: boolean;
+    };
+    syncFailed: {
+      enabled: boolean;
+    };
+    digest: {
+      enabled: boolean;
+      frequency: NotificationDigestFrequency;
+      weeklyDay: number;
+    };
+  };
+  schedule: {
+    preferredTimes: string[];
+    quietHours: {
+      enabled: boolean;
+      start: string;
+      end: string;
+    };
+    allowedWeekdays: number[];
+    allowCriticalOnMutedDays: boolean;
+    grouping: NotificationGrouping;
+  };
+  filters: {
+    billScope: NotificationBillScope;
+    paymentTypes: PaymentType[];
+    minValue: number | null;
+    mutedBillIds: string[];
+  };
+}
+
+export interface NotificationDevice {
+  _id: string;
+  deviceLabel: string;
+  userId: string | null;
+  userEmail: string;
+  enabled: boolean;
+  isCurrentDevice: boolean;
+  endpointHint: string;
+  lastUsedAt: string | null;
+  createdAt: string | null;
+}
+
+export interface NotificationHistoryItem {
+  _id: string;
+  title: string;
+  body: string;
+  reason: string;
+  reasonLabel: string;
+  deliveryStatus: string;
+  deliveredCount: number;
+  dueDate: string | null;
+  daysBeforeDue: number | null;
+  activeBillId: string | null;
+  notifiedAt: string | null;
+}
+
+export interface NotificationPreviewItem {
+  billId: string;
+  billName: string;
+  dueDate: string;
+  daysUntilDue: number;
+  value: number | null;
+  reason: string;
+}
+
+export interface NotificationPreview {
+  muted: boolean;
+  mutedUntil: string | null;
+  nextSlot: string | null;
+  eligibleCount: number;
+  items: NotificationPreviewItem[];
+}
+
+export interface NotificationSettingsResponse {
+  preferences: NotificationPreferences;
+  globalPreferences: NotificationPreferences | null;
+  devices: NotificationDevice[];
+  history: NotificationHistoryItem[];
+  preview: NotificationPreview;
+  vapidConfigured: boolean;
+  vapidPublicKey: string | null;
+  scopeKey: string;
+  canEditGlobal: boolean;
+}

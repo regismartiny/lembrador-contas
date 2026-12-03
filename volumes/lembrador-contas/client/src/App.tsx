@@ -4,6 +4,7 @@ import {
   Users,
   Layers,
   BarChart3,
+  Bell,
   Sun,
   Moon,
   LogOut,
@@ -37,6 +38,9 @@ const CatalogAndSourcesView = lazy(() =>
 const ReportsAndSettingsView = lazy(() =>
   import('./views/ReportsAndSettingsView').then(m => ({ default: m.ReportsAndSettingsView }))
 );
+const NotificationsView = lazy(() =>
+  import('./views/NotificationsView').then(m => ({ default: m.NotificationsView }))
+);
 const LoginView = lazy(() =>
   import('./views/LoginView').then(m => ({ default: m.LoginView }))
 );
@@ -50,13 +54,14 @@ const SyncPipelineDrawer = lazy(() =>
   import('./components/SyncPipelineDrawer').then(m => ({ default: m.SyncPipelineDrawer }))
 );
 
-type MainTab = 'WALLET' | 'HOUSEHOLD' | 'CATALOG' | 'REPORTS';
+type MainTab = 'WALLET' | 'HOUSEHOLD' | 'CATALOG' | 'REPORTS' | 'NOTIFICATIONS';
 
 const NAV_ITEMS: Array<{ id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'WALLET', label: 'Carteira', icon: Wallet },
   { id: 'HOUSEHOLD', label: 'Casa & Rateio', icon: Users },
   { id: 'CATALOG', label: 'Catálogo & Fontes', icon: Layers },
   { id: 'REPORTS', label: 'Relatórios', icon: BarChart3 },
+  { id: 'NOTIFICATIONS', label: 'Notificações', icon: Bell },
 ];
 
 const ViewFallback: React.FC = () => (
@@ -76,6 +81,7 @@ function tabFromPathname(pathname: string): MainTab {
   ) {
     return 'CATALOG';
   }
+  if (pathname.startsWith('/notificacoes') || pathname.startsWith('/notifications')) return 'NOTIFICATIONS';
   if (pathname.startsWith('/reports') || pathname.startsWith('/backup')) return 'REPORTS';
   return 'WALLET';
 }
@@ -743,6 +749,18 @@ export const App: React.FC = () => {
               isAdmin={isAdmin}
               vapidPublicKey={session?.vapidPublicKey}
               onRefreshBootstrap={refreshData}
+              onOpenNotifications={() => setActiveTab('NOTIFICATIONS')}
+            />
+          </Suspense>
+        )}
+
+        {activeTab === 'NOTIFICATIONS' && (
+          <Suspense fallback={<ViewFallback />}>
+            <NotificationsView
+              bills={bills}
+              isAdmin={isAdmin}
+              vapidPublicKey={session?.vapidPublicKey}
+              onShowToast={showToast}
             />
           </Suspense>
         )}
@@ -750,7 +768,7 @@ export const App: React.FC = () => {
 
       {/* Mobile Native Bottom Tab Bar */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 backdrop-blur-xl bg-[var(--wallet-surface)]/90 border-t border-[var(--wallet-border-strong)] px-2 pb-[env(safe-area-inset-bottom)] no-print">
-        <div className="grid grid-cols-4 h-16">
+        <div className="grid grid-cols-5 h-16">
           {NAV_ITEMS.map(item => {
             const Icon = item.icon;
             const active = activeTab === item.id;

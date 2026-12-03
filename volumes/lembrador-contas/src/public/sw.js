@@ -142,20 +142,29 @@ self.addEventListener('push', event => {
 
    if (event.data) {
       const msg = event.data.json()
-      showLocalNotification(msg.title, msg.body, event);
+      showLocalNotification(msg.title, msg.body, event, {
+         url: msg.url || '/',
+         tag: msg.tag || undefined,
+      });
     }
 })
 
 self.addEventListener('notificationclick', function(event) {
 
    event.notification.close()
+   const targetUrl = (event.notification.data && event.notification.data.url) || '/';
 
    event.waitUntil(
       clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(clientList) {
          for (const client of clientList) {
-            if ('focus' in client) return client.focus();
+            if ('focus' in client) {
+               if ('navigate' in client && targetUrl !== '/') {
+                  client.navigate(targetUrl).catch(() => {});
+               }
+               return client.focus();
+            }
          }
-         return clients.openWindow('/');
+         return clients.openWindow(targetUrl);
       })
    )
 })
@@ -198,10 +207,15 @@ self.addEventListener('pushsubscriptionchange', function(event) {
    })());
 });
 
-const showLocalNotification = (title, body, event) => {
+const showLocalNotification = (title, body, event, extra = {}) => {
    const options = {
-     body
-     // here you can add more properties like icon, image, vibrate, etc.
+     body,
+     icon: '/android/android-launchericon-192-192.png',
+     badge: '/android/android-launchericon-72-72.png',
+     data: { url: extra.url || '/' },
    };
+   if (extra.tag) {
+     options.tag = extra.tag;
+   }
    event.waitUntil(self.registration.showNotification(title, options));
 };

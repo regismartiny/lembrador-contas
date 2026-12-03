@@ -21,6 +21,7 @@ interface ReportsAndSettingsViewProps {
   isAdmin: boolean;
   vapidPublicKey: string | null | undefined;
   onRefreshBootstrap: () => Promise<void>;
+  onOpenNotifications?: () => void;
 }
 
 function urlB64ToUint8Array(base64String: string): Uint8Array {
@@ -39,6 +40,7 @@ export const ReportsAndSettingsView: React.FC<ReportsAndSettingsViewProps> = ({
   isAdmin,
   vapidPublicKey,
   onRefreshBootstrap,
+  onOpenNotifications,
 }) => {
   const [userId, setUserId] = useState('ALL');
   const [startPeriod, setStartPeriod] = useState('');
@@ -733,6 +735,15 @@ export const ReportsAndSettingsView: React.FC<ReportsAndSettingsViewProps> = ({
             >
               <Bell className="w-3.5 h-3.5" /> Ativar neste aparelho
             </button>
+            {onOpenNotifications && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                className="px-3.5 py-2.5 rounded-2xl bg-[var(--wallet-elevated)] border border-violet-500/40 text-violet-300 hover:bg-violet-500/15 text-xs font-bold cursor-pointer"
+              >
+                Configurar horários e regras
+              </button>
+            )}
             {isAdmin && (
               <button
                 type="button"

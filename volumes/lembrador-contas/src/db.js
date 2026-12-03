@@ -8,6 +8,7 @@ import { Table } from './models/Table.js'
 import { API } from './models/API.js'
 import { PushNotificationSubscription } from './models/PushNotificationSubscription.js'
 import { BillReminder } from './models/BillReminder.js'
+import { NotificationPreference } from './models/NotificationPreference.js'
 import { Bill } from './models/Bill.js'
 
 import {
@@ -20,6 +21,11 @@ import {
     ActiveBillStatusEnum,
     DataTypeEnum,
     DataParserEnum,
+    NotificationReasonEnum,
+    NotificationGroupingEnum,
+    NotificationBillScopeEnum,
+    NotificationDigestFrequencyEnum,
+    NotificationDeliveryStatusEnum,
 } from './enums.js'
 
 export async function connectDB() {
@@ -67,6 +73,7 @@ export default {
     API,
     PushNotificationSubscription,
     BillReminder,
+    NotificationPreference,
     Bill,
     PeriodFilterEnum,
     StatusEnum,
@@ -77,4 +84,9 @@ export default {
     ActiveBillStatusEnum,
     DataTypeEnum,
     DataParserEnum,
+    NotificationReasonEnum,
+    NotificationGroupingEnum,
+    NotificationBillScopeEnum,
+    NotificationDigestFrequencyEnum,
+    NotificationDeliveryStatusEnum,
 }

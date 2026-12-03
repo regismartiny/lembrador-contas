@@ -179,7 +179,7 @@ const serveSpa = function (_req, res, next) {
     });
 };
 
-app.get(['/carteira', '/rateio', '/catalogo', '/fontes', '/relatorios', '/ajustes', '/app', '/app/*'], serveSpa);
+app.get(['/carteira', '/rateio', '/catalogo', '/fontes', '/relatorios', '/notificacoes', '/ajustes', '/app', '/app/*'], serveSpa);
 
 app.use('/', index);
 app.use('/dashboard', dashboard);
