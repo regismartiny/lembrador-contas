@@ -10,6 +10,10 @@ import {
   Play,
   X,
   CalendarPlus,
+  Copy,
+  Check,
+  ExternalLink,
+  KeyRound,
 } from 'lucide-react';
 import type {
   ConfiguredBill,
@@ -21,6 +25,7 @@ import type {
   PaymentType,
   BillType,
   TableEntry,
+  CorsanOAuthStatus,
 } from '../types';
 import { formatBRL, getInitials, getAvatarGradient } from '../lib/format';
 import { apiFetch } from '../lib/api';
@@ -32,9 +37,13 @@ interface CatalogAndSourcesViewProps {
   apis: ApiSource[];
   users: ResidentUser[];
   dataParsers: Record<string, string>;
+  corsanOAuth?: CorsanOAuthStatus;
   isAdmin: boolean;
   onRefresh: () => Promise<void>;
 }
+
+const CORSAN_CONSOLE_SNIPPET =
+  "(()=>{const a=[...Object.values(localStorage),...Object.values(sessionStorage)];const t=a.map(v=>{try{return JSON.parse(v)}catch{return null}}).find(x=>x?.credentialType==='RefreshToken')?.secret;if(t){copy(t);return `Copiado! (${t.length} chars)`}return 'RefreshToken não encontrado — verifique se está logado em cliente.corsan.com.br'})()";
 
 type SubTab = 'BILLS' | 'TABLES' | 'EMAILS' | 'APIS';
 
@@ -45,6 +54,7 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
   apis,
   users,
   dataParsers,
+  corsanOAuth,
   isAdmin,
   onRefresh,
 }) => {
@@ -101,6 +111,18 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
 
   const [modalError, setModalError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Corsan OAuth2 state
+  const [corsanTokenInput, setCorsanTokenInput] = useState('');
+  const [corsanConfigForm, setCorsanConfigForm] = useState({
+    clientId: '',
+    apiScope: '',
+    apimSubscriptionKey: '',
+    tenantId: '',
+  });
+  const [corsanConnecting, setCorsanConnecting] = useState(false);
+  const [corsanFeedback, setCorsanFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [snippetCopied, setSnippetCopied] = useState(false);
 
   const usersById = new Map(users.map(u => [u._id, u]));
 
@@ -250,6 +272,14 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
   // --- Email Handlers ---
   const openEmailModal = (em?: EmailSource) => {
     setModalError(null);
+    setCorsanFeedback(null);
+    setCorsanTokenInput('');
+    setCorsanConfigForm({
+      clientId: '',
+      apiScope: '',
+      apimSubscriptionKey: '',
+      tenantId: '',
+    });
     if (em) {
       setEditingEmailId(em._id);
       setEmailForm({
@@ -272,6 +302,105 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
       });
     }
     setEmailModalOpen(true);
+  };
+
+  const handleCopyCorsanSnippet = async () => {
+    try {
+      await navigator.clipboard.writeText(CORSAN_CONSOLE_SNIPPET);
+      setSnippetCopied(true);
+      setTimeout(() => setSnippetCopied(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleOpenCorsanPkce = async () => {
+    setCorsanFeedback(null);
+    try {
+      const res = await apiFetch<{ authUrl: string }>('/api/corsan/oauth/start', { method: 'POST' });
+      window.open(res.authUrl, '_blank', 'noopener,noreferrer');
+    } catch (err: unknown) {
+      setCorsanFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Falha ao iniciar sessão OAuth.',
+      });
+    }
+  };
+
+  const handleSaveCorsanConfig = async () => {
+    setCorsanConnecting(true);
+    setCorsanFeedback(null);
+    try {
+      await apiFetch('/api/corsan/oauth/config', {
+        method: 'PUT',
+        body: JSON.stringify(corsanConfigForm),
+      });
+      setCorsanConfigForm({ clientId: '', apiScope: '', apimSubscriptionKey: '', tenantId: '' });
+      setCorsanFeedback({ ok: true, text: 'Configuração da API Corsan salva em .credentials.' });
+      await onRefresh();
+    } catch (err: unknown) {
+      setCorsanFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Falha ao salvar configuração da API Corsan.',
+      });
+    } finally {
+      setCorsanConnecting(false);
+    }
+  };
+
+  const handleConnectCorsanOAuth = async () => {
+    if (!corsanTokenInput.trim()) return;
+    setCorsanConnecting(true);
+    setCorsanFeedback(null);
+    try {
+      const res = await apiFetch<{
+        connected: boolean;
+        matriculas?: Array<{ numeroLigacao: string; concessionaria?: string }>;
+      }>('/api/corsan/oauth/connect', {
+        method: 'POST',
+        body: JSON.stringify({
+          tokenOrUrl: corsanTokenInput.trim(),
+          ...corsanConfigForm,
+        }),
+      });
+      const mats = res.matriculas || [];
+      if (mats.length === 1 && !emailForm.matricula) {
+        setEmailForm(prev => ({ ...prev, matricula: mats[0].numeroLigacao }));
+      }
+      const matSummary =
+        mats.length > 0 ? ` Matrícula(s): ${mats.map(m => m.numeroLigacao).join(', ')}` : '';
+      setCorsanFeedback({
+        ok: true,
+        text: `Conta Corsan conectada com sucesso!${matSummary}`,
+      });
+      setCorsanTokenInput('');
+      setCorsanConfigForm({ clientId: '', apiScope: '', apimSubscriptionKey: '', tenantId: '' });
+      await onRefresh();
+    } catch (err: unknown) {
+      setCorsanFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Falha ao conectar conta Corsan.',
+      });
+    } finally {
+      setCorsanConnecting(false);
+    }
+  };
+
+  const handleDisconnectCorsanOAuth = async () => {
+    setCorsanConnecting(true);
+    setCorsanFeedback(null);
+    try {
+      await apiFetch('/api/corsan/oauth', { method: 'DELETE' });
+      setCorsanFeedback({ ok: true, text: 'Sessão OAuth da Corsan desconectada.' });
+      await onRefresh();
+    } catch (err: unknown) {
+      setCorsanFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Falha ao desconectar OAuth.',
+      });
+    } finally {
+      setCorsanConnecting(false);
+    }
   };
 
   const submitEmail = async (e: React.FormEvent) => {
@@ -365,7 +494,7 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
         id,
         ok: res.success,
         text: res.success
-          ? `Extração OK: ${JSON.stringify(res.parsed ?? res.extractedValue)}`
+          ? `${res.message ? `${res.message} — ` : ''}Extração OK: ${JSON.stringify(res.parsed ?? res.extractedValue)}`
           : res.message || 'Nenhum valor retornado.',
       });
     } catch (err: unknown) {
@@ -589,9 +718,17 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
                       <>
                         {' · '}
                         <span>
-                          {em.matricula
-                            ? `Matrícula: ${em.matricula}`
-                            : 'CPF/Matrícula via .env'}
+                          {em.matricula ? `Matrícula: ${em.matricula}` : 'Matrícula automática'}
+                        </span>
+                        {' · '}
+                        <span
+                          className={
+                            corsanOAuth?.connected
+                              ? 'text-emerald-400 font-bold'
+                              : 'text-amber-400 font-bold'
+                          }
+                        >
+                          {corsanOAuth?.connected ? 'OAuth Conectado' : 'OAuth Pendente'}
                         </span>
                       </>
                     )}
@@ -609,7 +746,7 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
                       {testingId === em._id
                         ? 'Testando...'
                         : em.dataParser === 'CORSAN_EMAIL'
-                        ? 'Testar Portal'
+                        ? 'Testar API Corsan'
                         : 'Testar Gmail'}
                     </button>
                     <button
@@ -1041,10 +1178,10 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
           <form
             onSubmit={submitEmail}
             onClick={e => e.stopPropagation()}
-            className="animate-sheet-up w-full max-w-md rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border-strong)] p-6 space-y-4 shadow-2xl"
+            className="animate-sheet-up w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border-strong)] p-6 space-y-4 shadow-2xl"
           >
             <h3 className="text-base font-extrabold">
-              {editingEmailId ? 'Editar Conector Gmail' : 'Novo Conector Gmail'}
+              {editingEmailId ? 'Editar Conector' : 'Novo Conector'}
             </h3>
             {modalError && (
               <div className="p-3 rounded-2xl bg-rose-500/15 text-xs text-rose-300">{modalError}</div>
@@ -1056,7 +1193,21 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
                 </label>
                 <select
                   value={emailForm.dataParser}
-                  onChange={e => setEmailForm({ ...emailForm, dataParser: e.target.value })}
+                  onChange={e => {
+                    const nextParser = e.target.value;
+                    setEmailForm(prev => ({
+                      ...prev,
+                      dataParser: nextParser,
+                      address:
+                        nextParser === 'CORSAN_EMAIL' && !prev.address
+                          ? 'oauth@corsan.com.br'
+                          : prev.address,
+                      subject:
+                        nextParser === 'CORSAN_EMAIL' && !prev.subject
+                          ? 'Agência Virtual Corsan'
+                          : prev.subject,
+                    }));
+                  }}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-sm"
                 >
                   {Object.keys(dataParsers).map(k => (
@@ -1067,44 +1218,231 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
                 </select>
               </div>
               {emailForm.dataParser === 'CORSAN_EMAIL' && (
-                <div className="p-3 rounded-2xl bg-violet-500/10 border border-violet-500/20 text-xs text-[var(--wallet-muted)] space-y-2.5">
-                  <p>
-                    Acessa <strong className="text-[var(--wallet-text)]">cliente.corsan.com.br/entrar</strong> com CPF e Matrícula e lê no Gmail o código de verificação de 6 dígitos.
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-[var(--wallet-muted)] mb-1">
-                        CPF / CNPJ (opcional se usar .env)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={emailForm.cpf}
-                        onChange={e => setEmailForm({ ...emailForm, cpf: e.target.value })}
-                        placeholder="000.000.000-00"
-                        className="w-full px-3 py-2 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-xs text-[var(--wallet-text)] font-mono"
-                      />
+                <div className="p-3.5 rounded-2xl bg-violet-500/10 border border-violet-500/20 text-xs text-[var(--wallet-muted)] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[var(--wallet-text)] flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5 text-violet-400" />
+                      Sessão OAuth2 Agência Virtual (sem CAPTCHA)
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        corsanOAuth?.connected
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-amber-500/20 text-amber-300'
+                      }`}
+                    >
+                      {corsanOAuth?.connected ? 'Conectado' : 'Não conectado'}
+                    </span>
+                  </div>
+
+                  <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
+                    <li>
+                      Faça login com e-mail e senha em{' '}
+                      <a
+                        href="https://cliente.corsan.com.br/entrar"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-violet-300 underline inline-flex items-center gap-0.5"
+                      >
+                        cliente.corsan.com.br/entrar <ExternalLink className="w-3 h-3" />
+                      </a>{' '}
+                      (botão <strong>ENTRAR</strong>).
+                    </li>
+                    <li>
+                      Abra o Console (<code className="font-mono">F12 → Console</code>), execute o
+                      comando abaixo para copiar o <code className="font-mono">refresh_token</code>{' '}
+                      e cole no campo a seguir:
+                    </li>
+                  </ol>
+
+                  <div className="flex items-center gap-1.5">
+                    <code className="flex-1 px-2.5 py-1.5 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border)] font-mono text-[10px] truncate text-[var(--wallet-text)]">
+                      {CORSAN_CONSOLE_SNIPPET}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyCorsanSnippet}
+                      className="px-2.5 py-1.5 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-[11px] font-bold text-[var(--wallet-text)] flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      {snippetCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      {snippetCopied ? 'Copiado' : 'Copiar'}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="password"
+                      value={corsanTokenInput}
+                      onChange={e => setCorsanTokenInput(e.target.value)}
+                      placeholder="Cole aqui o refresh_token (ou URL #code=...)"
+                      className="flex-1 px-3 py-2 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-xs text-[var(--wallet-text)] font-mono"
+                    />
+                    <button
+                      type="button"
+                      disabled={corsanConnecting || !corsanTokenInput.trim()}
+                      onClick={handleConnectCorsanOAuth}
+                      className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold shrink-0 cursor-pointer"
+                    >
+                      {corsanConnecting ? 'Validando...' : 'Conectar'}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={handleOpenCorsanPkce}
+                      className="text-[11px] text-violet-300 hover:underline cursor-pointer"
+                    >
+                      Alternativa: abrir link OAuth PKCE direto
+                    </button>
+                    {corsanOAuth?.connected && (
+                      <button
+                        type="button"
+                        onClick={handleDisconnectCorsanOAuth}
+                        className="text-[11px] text-rose-400 hover:underline cursor-pointer"
+                      >
+                        Desconectar sessão OAuth
+                      </button>
+                    )}
+                  </div>
+
+                  {corsanFeedback && (
+                    <div
+                      className={`p-2 rounded-xl text-[11px] font-medium ${
+                        corsanFeedback.ok
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-rose-500/15 text-rose-300'
+                      }`}
+                    >
+                      {corsanFeedback.text}
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-[var(--wallet-muted)] mb-1">
-                        Matrícula (sem dígito)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={emailForm.matricula}
-                        onChange={e => setEmailForm({ ...emailForm, matricula: e.target.value })}
-                        placeholder="Ex.: 123456"
-                        className="w-full px-3 py-2 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-xs text-[var(--wallet-text)] font-mono"
-                      />
+                  )}
+
+                  <details className="rounded-xl bg-[var(--wallet-elevated)]/70 border border-[var(--wallet-border)] p-2.5" open={!corsanOAuth?.configReady}>
+                    <summary className="cursor-pointer font-semibold text-[11px] text-[var(--wallet-text)] flex items-center justify-between">
+                      <span>Configuração da API Aegea/Corsan (UI ou .env)</span>
+                      <span className={corsanOAuth?.configReady ? 'text-emerald-400' : 'text-amber-400'}>
+                        {corsanOAuth?.configReady ? 'Configurada' : 'Pendente'}
+                      </span>
+                    </summary>
+                    <div className="mt-2.5 space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-semibold text-[var(--wallet-muted)] mb-1">
+                            Client ID {corsanOAuth?.configured?.clientId ? '✓' : ''}
+                          </label>
+                          <input
+                            type="text"
+                            value={corsanConfigForm.clientId}
+                            onChange={e =>
+                              setCorsanConfigForm(prev => ({ ...prev, clientId: e.target.value }))
+                            }
+                            placeholder={
+                              corsanOAuth?.configured?.clientId
+                                ? 'Já configurado (deixe vazio para manter)'
+                                : 'CORSAN_CLIENT_ID'
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--wallet-surface)] border border-[var(--wallet-border-strong)] text-[11px] text-[var(--wallet-text)] font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-[var(--wallet-muted)] mb-1">
+                            APIM Subscription Key {corsanOAuth?.configured?.apimSubscriptionKey ? '✓' : ''}
+                          </label>
+                          <input
+                            type="password"
+                            value={corsanConfigForm.apimSubscriptionKey}
+                            onChange={e =>
+                              setCorsanConfigForm(prev => ({
+                                ...prev,
+                                apimSubscriptionKey: e.target.value,
+                              }))
+                            }
+                            placeholder={
+                              corsanOAuth?.configured?.apimSubscriptionKey
+                                ? 'Já configurada'
+                                : 'CORSAN_APIM_SUBSCRIPTION_KEY'
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--wallet-surface)] border border-[var(--wallet-border-strong)] text-[11px] text-[var(--wallet-text)] font-mono"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-semibold text-[var(--wallet-muted)] mb-1">
+                            API Scope {corsanOAuth?.configured?.apiScope ? '✓' : ''}
+                          </label>
+                          <input
+                            type="text"
+                            value={corsanConfigForm.apiScope}
+                            onChange={e =>
+                              setCorsanConfigForm(prev => ({ ...prev, apiScope: e.target.value }))
+                            }
+                            placeholder={
+                              corsanOAuth?.configured?.apiScope
+                                ? 'Já configurado'
+                                : 'https://.../AguasAPI.ReadWrite'
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--wallet-surface)] border border-[var(--wallet-border-strong)] text-[11px] text-[var(--wallet-text)] font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-[var(--wallet-muted)] mb-1">
+                            Tenant ID inicial (opcional) {corsanOAuth?.configured?.tenantId ? '✓' : ''}
+                          </label>
+                          <input
+                            type="text"
+                            value={corsanConfigForm.tenantId}
+                            onChange={e =>
+                              setCorsanConfigForm(prev => ({ ...prev, tenantId: e.target.value }))
+                            }
+                            placeholder={
+                              corsanOAuth?.configured?.tenantId
+                                ? 'Já configurado'
+                                : 'CORSAN_TENANT_ID'
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--wallet-surface)] border border-[var(--wallet-border-strong)] text-[11px] text-[var(--wallet-text)] font-mono"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={
+                            corsanConnecting ||
+                            (!corsanConfigForm.clientId.trim() &&
+                              !corsanConfigForm.apiScope.trim() &&
+                              !corsanConfigForm.apimSubscriptionKey.trim() &&
+                              !corsanConfigForm.tenantId.trim())
+                          }
+                          onClick={handleSaveCorsanConfig}
+                          className="px-2.5 py-1 rounded-lg bg-violet-600/80 hover:bg-violet-600 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          Salvar config API
+                        </button>
+                      </div>
                     </div>
+                  </details>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[var(--wallet-muted)] mb-1">
+                      Matrícula do Imóvel (opcional se houver apenas 1 imóvel na conta)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={emailForm.matricula}
+                      onChange={e => setEmailForm({ ...emailForm, matricula: e.target.value })}
+                      placeholder="Ex.: 1234567"
+                      className="w-full px-3 py-2 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-xs text-[var(--wallet-text)] font-mono"
+                    />
                   </div>
                 </div>
               )}
               <div>
                 <label className="block text-xs font-semibold text-[var(--wallet-muted)] mb-1">
                   {emailForm.dataParser === 'CORSAN_EMAIL'
-                    ? 'Remetente do E-mail de Código (2FA)'
+                    ? 'Identificador / E-mail do Conector'
                     : 'E-mail Remetente'}
                 </label>
                 <input
@@ -1114,7 +1452,7 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
                   onChange={e => setEmailForm({ ...emailForm, address: e.target.value })}
                   placeholder={
                     emailForm.dataParser === 'CORSAN_EMAIL'
-                      ? 'naoresponda@corsan.com.br'
+                      ? 'oauth@corsan.com.br'
                       : 'fatura@cpfl.com.br'
                   }
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-sm"
@@ -1123,7 +1461,7 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
               <div>
                 <label className="block text-xs font-semibold text-[var(--wallet-muted)] mb-1">
                   {emailForm.dataParser === 'CORSAN_EMAIL'
-                    ? 'Assunto do E-mail de Código (2FA)'
+                    ? 'Descrição do Conector'
                     : 'Filtro de Assunto'}
                 </label>
                 <input
@@ -1133,7 +1471,7 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
                   onChange={e => setEmailForm({ ...emailForm, subject: e.target.value })}
                   placeholder={
                     emailForm.dataParser === 'CORSAN_EMAIL'
-                      ? 'Código de verificação'
+                      ? 'Agência Virtual Corsan'
                       : 'Sua fatura chegou'
                   }
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--wallet-elevated)] border border-[var(--wallet-border-strong)] text-sm"

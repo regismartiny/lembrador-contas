@@ -112,6 +112,19 @@ export interface AvailablePdfFile {
   updatedAt: string;
 }
 
+export interface CorsanOAuthStatus {
+  connected: boolean;
+  expiresAt: number | null;
+  updatedAt: string | null;
+  configReady?: boolean;
+  configured?: {
+    clientId: boolean;
+    apiScope: boolean;
+    apimSubscriptionKey: boolean;
+    tenantId: boolean;
+  };
+}
+
 export interface BootstrapPayload {
   session: SessionInfo;
   activeBills: ActiveBillItem[];
@@ -122,6 +135,7 @@ export interface BootstrapPayload {
     emails: EmailSource[];
     apis: ApiSource[];
     availablePdfs: AvailablePdfFile[];
+    corsanOAuth?: CorsanOAuthStatus;
   };
   enums: Record<string, Record<string, string>>;
   lastUpdate: string | null;

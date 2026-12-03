@@ -97,6 +97,7 @@ async function processBills(bills, selectedPeriods, onProgress) {
             if (activeBill.attachmentFilename) setFields.attachmentFilename = activeBill.attachmentFilename;
             if (activeBill.pixCode) setFields.pixCode = activeBill.pixCode;
             if (activeBill.barcode) setFields.barcode = activeBill.barcode;
+            if (activeBill.status === 'PAID') setFields.status = 'PAID';
 
             await db.ActiveBill.findOneAndUpdate(
                 { name: activeBill.name, referencePeriod: activeBill.referencePeriod },
@@ -285,7 +286,7 @@ async function findEmailBills(bill, period, preloadedEmail = undefined) {
         let dueDate = parsedData.dueDate ? parsedData.dueDate : fallbackDueDate
         let value = parsedData?.value
         let icon = bill.icon
-        let status = dueDate && value ? 'UNPAID' : 'ERROR'
+        let status = !(dueDate && value) ? 'ERROR' : (parsedData.paid ? 'PAID' : 'UNPAID')
         let paymentType = bill.paymentType
         let referencePeriod = parsedData.referencePeriod || (String(period.month + 1).padStart(2, '0') + '/' + period.year)
         bills.push(new db.ActiveBill({

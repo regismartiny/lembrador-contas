@@ -544,6 +544,7 @@ export const App: React.FC = () => {
               apis={data?.sources.apis || []}
               users={users}
               dataParsers={data?.enums?.dataParser || { CPFL_EMAIL: 'cpflEmailParser', CORSAN_EMAIL: 'corsanEmailParser' }}
+              corsanOAuth={data?.sources.corsanOAuth}
               isAdmin={isAdmin}
               onRefresh={refreshData}
             />

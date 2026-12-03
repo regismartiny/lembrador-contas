@@ -10,6 +10,8 @@ import logger from '../util/logger.js';
 import asyncHandler from '../util/asyncHandler.js';
 import billProcessing from '../util/billProcessing.js';
 import emailUtils from '../util/emailUtils.js';
+import corsanAuth from '../util/corsanAuth.js';
+import { fetchLinkedMatriculas } from '../parser/corsanEmailParser.js';
 import { validateExternalApiUrl } from '../util/urlValidator.js';
 import { buildBillReport } from '../util/reportService.js';
 import { getDatabaseStats } from '../util/backupService.js';
@@ -422,6 +424,9 @@ router.get('/bootstrap', asyncHandler(async function (req, res) {
                 .sort((a, b) => (a.address || '').localeCompare(b.address || '')),
             apis: apisRaw.map(a => ({ ...a, _id: String(a._id) })).sort((a, b) => (a.name || '').localeCompare(b.name || '')),
             availablePdfs: req.apiContext.isAdmin ? availablePdfFiles : [],
+            corsanOAuth: req.apiContext.isAdmin
+                ? await corsanAuth.getOAuthStatus()
+                : { connected: false, expiresAt: null, updatedAt: null },
         },
         enums: {
             periodFilter: PeriodFilterEnum,
@@ -982,6 +987,73 @@ router.post('/emails/:id/test', requireApiAdmin, asyncHandler(async function (re
         logger.error({ err, emailId: id, dataParser: email.dataParser }, 'Failed to test email connector');
         res.status(502).json({ success: false, error: err.message || 'Falha ao testar conector.' });
     }
+}));
+
+// ---------------------------------------------------------------------------
+// Corsan OAuth2 (Azure AD B2C) Connection Endpoints
+// ---------------------------------------------------------------------------
+
+router.get('/corsan/oauth/status', requireApiAdmin, asyncHandler(async function (_req, res) {
+    const status = await corsanAuth.getOAuthStatus();
+    res.json({
+        status,
+        consoleSnippet: corsanAuth.CONSOLE_EXTRACT_SNIPPET,
+    });
+}));
+
+router.put('/corsan/oauth/config', requireApiAdmin, asyncHandler(async function (req, res) {
+    const status = await corsanAuth.saveOAuthConfig({
+        clientId: req.body?.clientId,
+        apiScope: req.body?.apiScope,
+        apimSubscriptionKey: req.body?.apimSubscriptionKey,
+        tenantId: req.body?.tenantId,
+    });
+    res.json({ status });
+}));
+
+router.post('/corsan/oauth/start', requireApiAdmin, asyncHandler(async function (_req, res) {
+    await corsanAuth.getOAuthStatus();
+    const session = corsanAuth.createPkceAuthSession();
+    res.json(session);
+}));
+
+router.post('/corsan/oauth/connect', requireApiAdmin, asyncHandler(async function (req, res) {
+    const tokenOrUrl = String(req.body?.tokenOrUrl || '').trim();
+    if (!tokenOrUrl) {
+        return res.status(400).json({ error: 'Informe o token ou URL de redirecionamento da Corsan.' });
+    }
+
+    try {
+        if (req.body?.clientId || req.body?.apiScope || req.body?.apimSubscriptionKey || req.body?.tenantId) {
+            await corsanAuth.saveOAuthConfig({
+                clientId: req.body?.clientId,
+                apiScope: req.body?.apiScope,
+                apimSubscriptionKey: req.body?.apimSubscriptionKey,
+                tenantId: req.body?.tenantId,
+            });
+        }
+        const record = await corsanAuth.exchangeAuthorizationInput(tokenOrUrl);
+        let matriculas = [];
+        try {
+            matriculas = await fetchLinkedMatriculas(record.access_token);
+        } catch (err) {
+            logger.warn({ err }, 'Corsan OAuth saved, but /cliente/matriculas lookup failed');
+        }
+        const status = await corsanAuth.getOAuthStatus();
+        res.json({
+            connected: true,
+            status,
+            matriculas,
+        });
+    } catch (err) {
+        logger.error({ err }, 'Failed to connect Corsan OAuth');
+        res.status(400).json({ error: err.message || 'Falha ao validar token OAuth da Corsan.' });
+    }
+}));
+
+router.delete('/corsan/oauth', requireApiAdmin, asyncHandler(async function (_req, res) {
+    await corsanAuth.disconnectOAuth();
+    res.json({ connected: false, status: await corsanAuth.getOAuthStatus() });
 }));
 
 router.post('/apis', requireApiAdmin, asyncHandler(async function (req, res) {
