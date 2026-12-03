@@ -147,14 +147,20 @@ describe('Notification preferences & schedule helpers', () => {
 });
 
 describe('Notification API v1 routes (/api/notifications/*)', () => {
+    let prevAppPassword;
+
     beforeEach(() => {
         resetMockData();
+        prevAppPassword = process.env.APP_PASSWORD;
+        delete process.env.APP_PASSWORD;
         process.env.VAPID_PUBLIC_KEY = 'pub-key';
         process.env.VAPID_PRIVATE_KEY = 'priv-key';
         process.env.VAPID_MAILTO = 'admin@example.com';
     });
 
     afterEach(() => {
+        if (prevAppPassword === undefined) delete process.env.APP_PASSWORD;
+        else process.env.APP_PASSWORD = prevAppPassword;
         delete process.env.VAPID_PUBLIC_KEY;
         delete process.env.VAPID_PRIVATE_KEY;
         delete process.env.VAPID_MAILTO;
