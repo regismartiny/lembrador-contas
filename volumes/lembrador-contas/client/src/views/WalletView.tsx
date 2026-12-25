@@ -230,47 +230,53 @@ export const WalletView: React.FC<WalletViewProps> = ({
       : 'from-violet-600/25 via-fuchsia-600/10 to-[var(--wallet-surface)] border-violet-500/30';
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       {/* Scope Avatar Bar (Casa Inteira vs Moradores) */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
-          <button
-            type="button"
-            onClick={() => onSelectScopeUser('ALL')}
-            className={`px-3.5 py-2 rounded-full text-xs font-bold flex items-center gap-2 shrink-0 transition cursor-pointer ${
-              scopeUserId === 'ALL'
-                ? 'bg-violet-600 text-white shadow-lg shadow-violet-600/25'
-                : 'bg-[var(--wallet-surface)] border border-[var(--wallet-border)] text-[var(--wallet-muted)] hover:text-[var(--wallet-text)]'
-            }`}
-          >
-            <Home className="w-3.5 h-3.5" />
-            Casa Inteira
-          </button>
+      <div className="flex items-center justify-between gap-2.5 sm:gap-3">
+        <div className="relative flex-1 min-w-0">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 pr-6">
+            <button
+              type="button"
+              onClick={() => onSelectScopeUser('ALL')}
+              className={`px-3.5 py-2 rounded-full text-xs font-bold flex items-center gap-2 shrink-0 transition cursor-pointer ${
+                scopeUserId === 'ALL'
+                  ? 'bg-violet-600 text-white shadow-lg shadow-violet-600/25'
+                  : 'bg-[var(--wallet-surface)] border border-[var(--wallet-border)] text-[var(--wallet-muted)] hover:text-[var(--wallet-text)]'
+              }`}
+            >
+              <Home className="w-3.5 h-3.5" />
+              Casa Inteira
+            </button>
 
-          {activeResidents.map(u => {
-            const selected = scopeUserId === u._id;
-            return (
-              <button
-                key={u._id}
-                type="button"
-                onClick={() => onSelectScopeUser(u._id)}
-                className={`pl-1.5 pr-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 shrink-0 transition cursor-pointer ${
-                  selected
-                    ? 'bg-violet-600 text-white shadow-lg shadow-violet-600/25'
-                    : 'bg-[var(--wallet-surface)] border border-[var(--wallet-border)] text-[var(--wallet-muted)] hover:text-[var(--wallet-text)]'
-                }`}
-              >
-                <span
-                  className={`w-6 h-6 rounded-full bg-gradient-to-br ${getAvatarGradient(
-                    u.name
-                  )} text-white text-[10px] font-bold flex items-center justify-center`}
+            {activeResidents.map(u => {
+              const selected = scopeUserId === u._id;
+              return (
+                <button
+                  key={u._id}
+                  type="button"
+                  onClick={() => onSelectScopeUser(u._id)}
+                  className={`pl-1.5 pr-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 shrink-0 transition cursor-pointer ${
+                    selected
+                      ? 'bg-violet-600 text-white shadow-lg shadow-violet-600/25'
+                      : 'bg-[var(--wallet-surface)] border border-[var(--wallet-border)] text-[var(--wallet-muted)] hover:text-[var(--wallet-text)]'
+                  }`}
                 >
-                  {getInitials(u.name)}
-                </span>
-                {u.name}
-              </button>
-            );
-          })}
+                  <span
+                    className={`w-6 h-6 rounded-full bg-gradient-to-br ${getAvatarGradient(
+                      u.name
+                    )} text-white text-[10px] font-bold flex items-center justify-center`}
+                  >
+                    {getInitials(u.name)}
+                  </span>
+                  {u.name}
+                </button>
+              );
+            })}
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--wallet-bg)] to-transparent"
+          />
         </div>
 
         {isAdmin && (
@@ -299,7 +305,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
       {/* Atmospheric Wallet Hero Card + Time Scrubber */}
       <div
-        className={`rounded-3xl bg-gradient-to-br ${heroGradient} border p-5 md:p-6 shadow-xl space-y-5 transition-colors duration-500`}
+        className={`rounded-3xl bg-gradient-to-br ${heroGradient} border p-4 md:p-6 shadow-xl space-y-3.5 md:space-y-5 transition-colors duration-500`}
       >
         {/* Chronological Period Navigator with Prev/Next & Month Picker */}
         <PeriodNavigator
@@ -314,7 +320,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
         />
 
         {/* Main Balance & Guided Pay CTA */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-5">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3.5 md:gap-5">
           <div className="space-y-1">
             <div className="text-xs font-semibold text-[var(--wallet-muted)] flex items-center gap-2">
               <span>
@@ -344,7 +350,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
               <button
                 type="button"
                 onClick={() => onStartGuidedPay(metrics.unpaidList)}
-                className="w-full sm:w-auto px-5 py-3 rounded-2xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-extrabold shadow-lg shadow-violet-600/30 flex items-center justify-center gap-2 transition cursor-pointer"
+                className="w-full sm:w-auto px-5 py-2.5 sm:py-3 rounded-2xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-extrabold shadow-lg shadow-violet-600/30 flex items-center justify-center gap-2 transition cursor-pointer"
               >
                 <Zap className="w-4 h-4" />
                 Quitar {metrics.unpaidList.length} fatura{metrics.unpaidList.length > 1 ? 's' : ''} agora
@@ -374,7 +380,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
         </div>
 
         {/* Progress Bar + PIX vs Dinheiro Split Pills */}
-        <div className="space-y-3">
+        <div className="space-y-2.5 sm:space-y-3">
           <div className="w-full h-2.5 rounded-full bg-black/20 overflow-hidden p-0.5">
             <div
               className="h-full rounded-full bg-gradient-to-r from-violet-500 to-emerald-400 transition-all duration-500"
@@ -382,23 +388,29 @@ export const WalletView: React.FC<WalletViewProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-0.5">
-            <div className="px-3.5 py-2.5 rounded-2xl bg-[var(--wallet-surface)]/80 border border-[var(--wallet-border)] flex items-center justify-between">
-              <span className="text-xs text-[var(--wallet-muted)] font-medium">⚡ PIX aberto</span>
-              <strong className="text-xs font-extrabold tabular-nums">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5 pt-0.5">
+            <div className="px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-2xl bg-[var(--wallet-surface)]/80 border border-[var(--wallet-border)] flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+              <span className="text-[11px] sm:text-xs text-[var(--wallet-muted)] font-medium whitespace-nowrap">
+                ⚡ PIX aberto
+              </span>
+              <strong className="text-xs font-extrabold tabular-nums whitespace-nowrap">
                 R$ {formatBRL(metrics.pixPending)}
               </strong>
             </div>
-            <div className="px-3.5 py-2.5 rounded-2xl bg-[var(--wallet-surface)]/80 border border-[var(--wallet-border)] flex items-center justify-between">
-              <span className="text-xs text-[var(--wallet-muted)] font-medium">💵 Dinheiro</span>
-              <strong className="text-xs font-extrabold tabular-nums">
+            <div className="px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-2xl bg-[var(--wallet-surface)]/80 border border-[var(--wallet-border)] flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+              <span className="text-[11px] sm:text-xs text-[var(--wallet-muted)] font-medium whitespace-nowrap">
+                💵 Dinheiro
+              </span>
+              <strong className="text-xs font-extrabold tabular-nums whitespace-nowrap">
                 R$ {formatBRL(metrics.cashPending)}
               </strong>
             </div>
-            <div className="col-span-2 sm:col-span-1 px-3.5 py-2.5 rounded-2xl bg-[var(--wallet-surface)]/80 border border-[var(--wallet-border)] flex items-center justify-between">
-              <span className="text-xs text-[var(--wallet-muted)] font-medium">Urgentes (≤4d)</span>
+            <div className="col-span-2 sm:col-span-1 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-2xl bg-[var(--wallet-surface)]/80 border border-[var(--wallet-border)] flex items-center justify-between gap-2">
+              <span className="text-xs text-[var(--wallet-muted)] font-medium whitespace-nowrap">
+                Urgentes (≤4d)
+              </span>
               <strong
-                className={`text-xs font-extrabold tabular-nums ${
+                className={`text-xs font-extrabold tabular-nums whitespace-nowrap ${
                   metrics.urgentCount > 0 ? 'text-amber-400' : 'text-emerald-400'
                 }`}
               >
@@ -411,12 +423,12 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
       {/* Mini Due-Date Calendar Heatmap Strip */}
       {dueDaysSummary.length > 0 && (
-        <div className="px-4 py-3 rounded-2xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)] flex items-center gap-3 overflow-x-auto no-scrollbar">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--wallet-muted)] shrink-0">
+        <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl bg-[var(--wallet-surface)] border border-[var(--wallet-border)] flex items-center gap-2.5 sm:gap-3 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--wallet-muted)] shrink-0 whitespace-nowrap">
             <Calendar className="w-3.5 h-3.5 text-violet-400" />
             Dias de saída:
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {dueDaysSummary.map(d => {
               const isSelected = selectedDay === d.day;
               return (
@@ -425,7 +437,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
                   type="button"
                   onClick={() => setSelectedDay(isSelected ? null : d.day)}
                   title={`Dia ${d.day}: R$ ${formatBRL(d.total)} (${d.count} conta${d.count > 1 ? 's' : ''})`}
-                  className={`px-2.5 py-1 rounded-xl text-xs font-bold tabular-nums flex items-center gap-1.5 border transition cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-xl text-xs font-bold tabular-nums flex items-center gap-1.5 border shrink-0 whitespace-nowrap transition cursor-pointer ${
                     isSelected
                       ? 'bg-violet-600 text-white border-violet-500'
                       : d.allPaid
@@ -442,7 +454,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedDay(null)}
-                className="text-xs text-violet-400 font-semibold px-2 cursor-pointer"
+                className="text-xs text-violet-400 font-semibold px-2 shrink-0 whitespace-nowrap cursor-pointer"
               >
                 Limpar dia
               </button>

@@ -639,7 +639,7 @@ export const App: React.FC = () => {
     : null;
 
   return (
-    <div className="min-h-dvh pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-10 bg-[var(--wallet-bg)] text-[var(--wallet-text)]">
+    <div className="min-h-dvh pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-10 bg-[var(--wallet-bg)] text-[var(--wallet-text)]">
       {bootError && (
         <div className="max-w-5xl mx-auto px-4 pt-4">
           <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs px-4 py-3 flex items-center justify-between gap-3">
@@ -652,7 +652,7 @@ export const App: React.FC = () => {
       )}
       {/* Top App Bar */}
       <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] backdrop-blur-xl bg-[var(--wallet-bg)]/95 border-b border-[var(--wallet-border)] no-print">
-        <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-5xl mx-auto px-4 h-14 md:h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <BrandMark size={36} />
             <div>
@@ -720,7 +720,7 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main Content Container */}
-      <main className="max-w-5xl mx-auto px-4 pt-5">
+      <main className="max-w-5xl mx-auto px-4 pt-3.5 md:pt-5">
         {syncOpen && (
           <Suspense fallback={null}>
             <SyncPipelineDrawer
@@ -818,8 +818,8 @@ export const App: React.FC = () => {
       </main>
 
       {/* Mobile Native Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 backdrop-blur-xl bg-[var(--wallet-surface)]/90 border-t border-[var(--wallet-border-strong)] px-2 pb-[env(safe-area-inset-bottom)] no-print">
-        <div className="grid grid-cols-5 h-16">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 backdrop-blur-xl bg-[var(--wallet-surface)]/90 border-t border-[var(--wallet-border-strong)] px-2 pb-[max(0.5rem,calc(env(safe-area-inset-bottom)-0.625rem))] no-print">
+        <div className="grid grid-cols-5 pt-2 pb-0.5">
           {NAV_ITEMS.map(item => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -828,7 +828,7 @@ export const App: React.FC = () => {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-0.5 py-0.5 text-[10px] leading-tight font-bold transition cursor-pointer ${
                   active ? 'text-[var(--wallet-accent)]' : 'text-[var(--wallet-muted)]'
                 }`}
               >
@@ -896,7 +896,7 @@ export const App: React.FC = () => {
 
       {/* Floating Feedback Toast */}
       {toast && (
-        <div aria-live="polite" role="status" className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom)+0.75rem)] md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[var(--wallet-text)] text-[var(--wallet-bg)] text-xs font-extrabold shadow-2xl flex items-center gap-2 animate-sheet-up">
+        <div aria-live="polite" role="status" className="fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[var(--wallet-text)] text-[var(--wallet-bg)] text-xs font-extrabold shadow-2xl flex items-center gap-2 animate-sheet-up">
           <CheckCircle2 className="w-4 h-4 text-emerald-500" />
           {toast}
         </div>
