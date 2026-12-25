@@ -4,8 +4,8 @@
   "description": "Carteira compartilhada de contas, rateio residencial e lembretes inteligentes.",
   "start_url": "/carteira",
   "display": "standalone",
-  "theme_color": "#09080f",
-  "background_color": "#09080f",
+  "theme_color": "#100e1a",
+  "background_color": "#100e1a",
   "orientation": "portrait-primary",
   "icons": [
     {

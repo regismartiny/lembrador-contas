@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+@theme {
+  --color-brand-600: #7c3aed;
+  --color-brand-500: #8b5cf6;
+  --color-brand-400: #a78bfa;
+  --color-brand-700: #6d28d9;
+  --color-brand-900: #2e1065;
+  --color-ink: #100e1a;
+  --font-sans: 'Inter', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
 @layer base {
   :root {
     --wallet-bg: #f6f7fb;
@@ -10,14 +20,21 @@
     --wallet-text: #0f172a;
     --wallet-muted: #64748b;
     --wallet-accent: #7c3aed;
+    --wallet-accent-hover: #6d28d9;
+    --wallet-accent-strong: #5b21b6;
     --wallet-accent-soft: rgba(124, 58, 237, 0.1);
-    --wallet-emerald: #059669;
-    --wallet-amber: #d97706;
-    --wallet-rose: #e11d48;
+    --wallet-accent-text: #6d28d9;
+    --wallet-success: #059669;
+    --wallet-warning: #d97706;
+    --wallet-danger: #e11d48;
+    --wallet-radius-sm: 10px;
+    --wallet-radius: 16px;
+    --wallet-radius-lg: 20px;
+    --wallet-radius-xl: 24px;
   }
 
   html.dark {
-    --wallet-bg: #09080f;
+    --wallet-bg: #100e1a;
     --wallet-surface: #12111c;
     --wallet-elevated: #1a1828;
     --wallet-border: rgba(255, 255, 255, 0.08);
@@ -25,10 +42,17 @@
     --wallet-text: #f8fafc;
     --wallet-muted: #94a3b8;
     --wallet-accent: #8b5cf6;
+    --wallet-accent-hover: #a78bfa;
+    --wallet-accent-strong: #7c3aed;
     --wallet-accent-soft: rgba(139, 92, 246, 0.16);
-    --wallet-emerald: #10b981;
-    --wallet-amber: #f59e0b;
-    --wallet-rose: #f43f5e;
+    --wallet-accent-text: #c4b5fd;
+    --wallet-success: #10b981;
+    --wallet-warning: #f59e0b;
+    --wallet-danger: #f43f5e;
+    --wallet-radius-sm: 10px;
+    --wallet-radius: 16px;
+    --wallet-radius-lg: 20px;
+    --wallet-radius-xl: 24px;
   }
 
   html, body {

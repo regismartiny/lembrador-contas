@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Wallet, Lock, ArrowRight } from 'lucide-react';
+import { Lock, ArrowRight } from 'lucide-react';
+import { BrandMark } from '../components/Brand';
 import { apiFetch } from '../lib/api';
 import type { SessionInfo } from '../types';
 
@@ -34,9 +35,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoggedIn }) => {
     <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--wallet-bg)]">
       <div className="w-full max-w-sm rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border-strong)] p-7 shadow-2xl space-y-6">
         <div className="text-center space-y-2">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white flex items-center justify-center mx-auto shadow-lg shadow-violet-600/30">
-            <Wallet className="w-7 h-7" />
-          </div>
+          <BrandMark size={56} className="mx-auto shadow-lg" />
           <h1 className="text-xl font-black tracking-tight">Lembrador de Contas</h1>
           <p className="text-xs text-[var(--wallet-muted)]">
             Carteira compartilhada da casa · Entre para continuar

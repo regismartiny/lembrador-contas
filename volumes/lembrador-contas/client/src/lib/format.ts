@@ -268,13 +268,15 @@ export function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+/* Paleta de avatares restrita à identidade: marca (violeta/fúcsia),
+   sucesso (esmeralda/teal), alerta (âmbar/laranja) e perigo (rosa). */
 const AVATAR_GRADIENTS = [
   'from-violet-500 to-fuchsia-500',
+  'from-violet-500 to-purple-500',
   'from-emerald-500 to-teal-500',
-  'from-sky-500 to-indigo-500',
   'from-amber-500 to-orange-500',
   'from-rose-500 to-pink-500',
-  'from-cyan-500 to-blue-500',
+  'from-teal-500 to-emerald-500',
 ];
 
 export function getAvatarGradient(seed: string): string {
