@@ -76,3 +76,6 @@ package-lock.json
 # Frontend build output
 dist/
 volumes/lembrador-contas/dist/
+
+# Workspace-local test temp dirs (created by __tests__ instead of os.tmpdir())
+volumes/lembrador-contas/src/__tests__/.tmp/
