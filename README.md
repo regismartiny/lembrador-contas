@@ -15,10 +15,10 @@ A personal bill-tracking web application. Keeps track of recurring bills, fetche
 ## Tech stack
 
 - **Runtime:** Bun
-- **Framework:** Express 4 + EJS templates
+- **Framework:** Express 4 + EJS templates (legacy) and a JSON/SSE API (`/api/*`)
+- **Frontend:** React 19 + Vite + Tailwind (SPA in `client/`, served from `dist/client`), plus legacy EJS/Bootstrap 4/jQuery views
 - **Database:** MongoDB (Mongoose ODM)
-- **Frontend:** Bootstrap 4, jQuery
-- **Security:** helmet, csrf-csrf, express-rate-limit, jose (Cloudflare Access JWT)
+- **Security:** helmet, csrf-csrf, express-rate-limit, jose (Cloudflare Access JWT), SSRF guard on external API URLs (DNS resolution + no redirects)
 - **Logging:** Pino
 - **Testing:** Bun test runner
 
@@ -73,6 +73,8 @@ Subsequent starts skip the install step (deps are cached in a named Docker volum
 
 To stop: `docker compose -f docker-compose.amd64.yml down`
 
+> `docker-compose.arm32.yml` is kept in sync for security parity, but Bun does not publish 32-bit ARM builds, so it will not run on armv7 hosts — use amd64/arm64 hosts.
+
 ---
 
 ## Environment variables
@@ -96,7 +98,13 @@ Copy `.env.example` to `.env` and fill in the values below.
 | `CF_ACCESS_TEAM_DOMAIN` | No | Cloudflare Access team domain. Enables auto-login via Cloudflare JWT when set with `CF_ACCESS_AUD` |
 | `CF_ACCESS_AUD` | No | Cloudflare Access application audience tag |
 | `GOOGLE_OAUTH_REDIRECT_URL` | No | OAuth redirect URL for Gmail integration (default: `http://localhost:9090/oauth2/callback`) |
-| `DOWNLOADS_RETENTION_DAYS` | No | Days to retain downloaded PDFs before cleanup (default `7`) |
+| `GOOGLE_OAUTH_WAIT_TIMEOUT_MS` | No | Milliseconds to wait for the Google OAuth callback before failing (default `120000`) |
+| `TRUST_PROXY` | No | Set to `1` when behind a reverse proxy (Cloudflare/Docker) so rate limiting sees the real client IP |
+| `ALLOW_PRIVATE_API_URLS` | No | Set to `true` only if external bill APIs may use private/internal addresses (default blocked) |
+| `CORSAN_*` | No | CORSAN/Aegea connector credentials: `CORSAN_CLIENT_ID`, `CORSAN_API_SCOPE`, `CORSAN_APIM_SUBSCRIPTION_KEY`, `CORSAN_TENANT_ID`, `CORSAN_CPF`, `CORSAN_MATRICULA`, `CORSAN_REFRESH_TOKEN` |
+| `REMINDER_DAYS` | No | Days before due date to send reminders (default `3`) |
+| `NOTIFICATION_CHECK_INTERVAL` | No | Scheduler interval in ms (default `3600000`) |
+| `DOWNLOADS_RETENTION_DAYS` | No | Days to retain downloaded PDFs before cleanup of unreferenced files (default `7`) |
 
 ### Generating VAPID keys
 
@@ -206,7 +214,7 @@ src/
 
 ## Testing
 
-Tests use Bun's built-in test runner. 22 test files cover middleware, utilities, parsers, and route handlers.
+Tests use Bun's built-in test runner. The `src/__tests__/` directory covers middleware, utilities, parsers, and route handlers (count changes as features land).
 
 ```bash
 bun run test              # run all tests

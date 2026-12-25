@@ -309,7 +309,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
         userVisibleOnly: true,
         applicationServerKey: appKey as unknown as BufferSource,
       });
-      await apiFetch('/notifications/push/register', {
+      await apiFetch('/api/notifications/push/register', {
         method: 'POST',
         body: JSON.stringify({
           subscription: sub,

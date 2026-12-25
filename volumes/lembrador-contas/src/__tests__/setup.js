@@ -114,6 +114,7 @@ mock.module('../db.js', () => {
         save() { return Promise.resolve(this); }
         static find()                   { return makeQuery(mockData.activeBills); }
         static findById(id)             { const bill = mockData.activeBills.find(x => x._id === id || x._id?.toString?.() === id.toString?.()); return makeQuery(bill || null); }
+        static distinct(field)          { return Promise.resolve(Array.from(new Set(mockData.activeBills.map(b => b[field]).filter(Boolean)))); }
         static findOneAndUpdate(query, update) {
             const existing = mockData.activeBills.find(x =>
                 (query?._id && x._id?.toString?.() === query._id.toString?.()) ||
@@ -204,7 +205,7 @@ mock.module('../db.js', () => {
         constructor(data) { Object.assign(this, data); }
         save() { return Promise.resolve(this); }
         static find()                   { return makeQuery(mockData.emails); }
-        static findById()               { return makeQuery(null); }
+        static findById(id)             { const e = mockData.emails.find(x => x._id === id || x._id?.toString?.() === id?.toString?.()); return makeQuery(e || null); }
         static findOneAndUpdate()       { return makeQuery(null); }
         static findOneAndDelete()       { return makeQuery(null); }
         static collection = makeMockCollection('emails');

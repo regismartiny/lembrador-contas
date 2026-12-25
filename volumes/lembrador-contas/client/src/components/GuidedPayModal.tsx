@@ -23,7 +23,7 @@ interface GuidedPayModalProps {
   users: ResidentUser[];
   scopeUserId: string;
   onClose: () => void;
-  onPayBill: (bill: ActiveBillItem) => Promise<void>;
+  onPayBill: (bill: ActiveBillItem) => Promise<boolean>;
 }
 
 export const GuidedPayModal: React.FC<GuidedPayModalProps> = ({
@@ -66,7 +66,11 @@ export const GuidedPayModal: React.FC<GuidedPayModalProps> = ({
     if (!current || busy) return;
     setBusy(true);
     try {
-      await onPayBill(current);
+      // Only advance and count the bill as paid when the toggle was
+      // actually persisted; on failure/cancel stay on the current bill
+      // (the parent already shows the error toast).
+      const paid = await onPayBill(current);
+      if (!paid) return;
       navigator.vibrate?.([15, 30, 20]);
       setPaidIds(prev => [...prev, current._id]);
       setShowPdf(false);

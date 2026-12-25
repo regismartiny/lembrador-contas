@@ -6,7 +6,7 @@ import db from '../db.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import { validateBody } from '../middleware/validate.js';
-import { validateExternalApiUrl } from '../util/urlValidator.js';
+import { validateExternalApiUrlAsync } from '../util/urlValidator.js';
 
 const router = express.Router();
 
@@ -37,7 +37,7 @@ router.post('/add', requireAdmin, validateBody({
 }), asyncHandler(async function (req, res) {
     const name = req.body.name
     const url = req.body.url
-    const urlCheck = validateExternalApiUrl(url);
+    const urlCheck = await validateExternalApiUrlAsync(url);
     if (!urlCheck.valid) {
         return res.status(400).json({ error: urlCheck.error });
     }
@@ -69,7 +69,7 @@ router.post('/update', requireAdmin, validateBody({
     const apiId = req.body.id;
     const name = req.body.name;
     const url = req.body.url;
-    const urlCheck = validateExternalApiUrl(url);
+    const urlCheck = await validateExternalApiUrlAsync(url);
     if (!urlCheck.valid) {
         return res.status(400).json({ error: urlCheck.error });
     }

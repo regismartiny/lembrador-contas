@@ -94,6 +94,7 @@ export const App: React.FC = () => {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<MainTab>(() =>
     tabFromPathname(window.location.pathname)
   );
@@ -167,6 +168,7 @@ export const App: React.FC = () => {
   }, []);
 
   const loadBootstrap = useCallback(async () => {
+    setBootError(null);
     try {
       const sess = await apiFetch<SessionInfo>('/api/session');
       setCsrfToken(sess.csrfToken);
@@ -198,6 +200,7 @@ export const App: React.FC = () => {
       }
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {
+        setBootError(null);
         setSession({
           authRequired: true,
           authDisabled: false,
@@ -206,6 +209,8 @@ export const App: React.FC = () => {
           isAdmin: false,
           actorName: '',
         });
+      } else {
+        setBootError(err instanceof Error ? err.message : 'Falha ao carregar a carteira.');
       }
     } finally {
       setLoading(false);
@@ -213,12 +218,15 @@ export const App: React.FC = () => {
   }, []);
 
   const refreshData = useCallback(async () => {
+    setBootError(null);
     try {
       const payload = await apiFetch<BootstrapPayload>('/api/bootstrap');
       setData(payload);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {
         await loadBootstrap();
+      } else {
+        setBootError(err instanceof Error ? err.message : 'Falha ao atualizar a carteira.');
       }
     }
   }, [loadBootstrap]);
@@ -230,9 +238,11 @@ export const App: React.FC = () => {
     }
   }, [loadBootstrap]);
 
-  // Optimistic 1-click Pay / Unpay (with closed-period admin confirmation)
-  const handleTogglePaid = async (bill: ActiveBillItem) => {
-    if (!data) return;
+  // Optimistic 1-click Pay / Unpay (with closed-period admin confirmation).
+  // Resolves true only when the toggle was actually persisted, so callers
+  // (e.g. GuidedPayModal) never report false progress on failure/cancel.
+  const handleTogglePaid = async (bill: ActiveBillItem): Promise<boolean> => {
+    if (!data) return false;
     const isAdminCurrent = Boolean(
       session?.authDisabled ||
         data?.session?.authDisabled ||
@@ -247,13 +257,13 @@ export const App: React.FC = () => {
     if (isClosed) {
       if (!isAdminCurrent) {
         showToast('Período fechado. Apenas administradores podem alterar.');
-        return;
+        return false;
       }
       const actionLabel = nextPaid
         ? `Confirmar pagamento de "${bill.name}"`
         : `Estornar baixa de "${bill.name}" (reabrir como pendente)`;
       const confirmed = await requestClosedPeriodConfirmation([period], actionLabel);
-      if (!confirmed) return;
+      if (!confirmed) return false;
       confirmClosedPeriod = true;
     }
 
@@ -304,9 +314,11 @@ export const App: React.FC = () => {
           nextPaid ? `✓ "${bill.name}" marcada como paga!` : `"${bill.name}" reaberta como pendente.`
         );
       }
+      return true;
     } catch (err: unknown) {
       setData(cur => (cur ? { ...cur, activeBills: prevBills } : cur));
       showToast(err instanceof Error ? err.message : 'Erro ao atualizar pagamento.');
+      return false;
     }
   };
 
@@ -395,10 +407,15 @@ export const App: React.FC = () => {
     const url = confirmClosedPeriod
       ? `/api/active-bills/${id}?confirmClosedPeriod=true`
       : `/api/active-bills/${id}`;
-    await apiFetch(url, { method: 'DELETE' });
-    showToast('Lançamento removido.');
-    await refreshData();
-    return true;
+    try {
+      await apiFetch(url, { method: 'DELETE' });
+      showToast('Lançamento removido.');
+      await refreshData();
+      return true;
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Falha ao excluir a fatura.');
+      return false;
+    }
   };
 
   const handleUploadPdf = async (id: string, file: File) => {
@@ -503,6 +520,7 @@ export const App: React.FC = () => {
       es.onerror = () => {
         es.close();
         if (syncEventSourceRef.current === es) syncEventSourceRef.current = null;
+        setSyncEvents(prev => [...prev, { stage: 'error', message: 'Conexão com o servidor perdida durante a sincronização.' }]);
         setSyncRunning(false);
         refreshData();
       };
@@ -597,6 +615,16 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen pb-24 md:pb-10 bg-[var(--wallet-bg)] text-[var(--wallet-text)]">
+      {bootError && (
+        <div className="max-w-5xl mx-auto px-4 pt-4">
+          <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs px-4 py-3 flex items-center justify-between gap-3">
+            <span>{bootError}</span>
+            <button type="button" onClick={() => loadBootstrap()} className="px-3 py-1.5 rounded-xl bg-rose-500 text-white font-bold cursor-pointer">
+              Tentar novamente
+            </button>
+          </div>
+        </div>
+      )}
       {/* Top App Bar */}
       <header className="sticky top-0 z-30 backdrop-blur-xl bg-[var(--wallet-bg)]/80 border-b border-[var(--wallet-border)] no-print">
         <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-4">

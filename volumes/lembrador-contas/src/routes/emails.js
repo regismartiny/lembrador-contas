@@ -60,7 +60,9 @@ router.get('/edit/:id', requireAdmin, validateObjectId('id'), asyncHandler(async
 router.post('/update', requireAdmin, validateBody({
     id: { required: true, message: 'ID é obrigatório.' },
     address: { required: true, trim: true, message: 'Remetente é obrigatório.' },
-    subject: { required: true, trim: true, message: 'Assunto é obrigatório.' }
+    subject: { required: true, trim: true, message: 'Assunto é obrigatório.' },
+    dataParser: { enum: Object.keys(DataParserEnum), enumMessage: 'Parser inválido.' },
+    status: { enum: Object.keys(db.StatusEnum), enumMessage: 'Situação inválida.' }
 }), asyncHandler(async function (req, res) {
     const emailId = req.body.id
     const address = req.body.address
@@ -125,6 +127,9 @@ router.get('/test/:id', requireAdmin, validateObjectId('id'), asyncHandler(async
     }
     let values = [];
     const parserName = db.DataParserEnum[email.dataParser];
+    if (!parserName) {
+        return res.status(400).send('Parser de dados inválido para este email.');
+    }
     const parser = await import(`../parser/${parserName}.js`);
     if (typeof parser.testConnector === 'function') {
         const result = await parser.testConnector(email);

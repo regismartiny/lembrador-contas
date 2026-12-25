@@ -43,7 +43,7 @@ interface WalletViewProps {
   isAdmin: boolean;
   syncing: boolean;
   onSync: (targetPeriod?: string) => void;
-  onTogglePaid: (bill: ActiveBillItem) => Promise<void>;
+  onTogglePaid: (bill: ActiveBillItem) => Promise<boolean>;
   onOpenBill: (bill: ActiveBillItem) => void;
   onNewBill: () => void;
   onStartGuidedPay: (bills: ActiveBillItem[]) => void;

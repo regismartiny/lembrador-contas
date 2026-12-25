@@ -33,7 +33,7 @@ interface BillDetailSheetProps {
   availablePdfs: AvailablePdfFile[];
   isAdmin: boolean;
   onClose: () => void;
-  onTogglePaid: (bill: ActiveBillItem) => Promise<void>;
+  onTogglePaid: (bill: ActiveBillItem) => Promise<boolean>;
   onSave: (payload: Partial<ActiveBillItem> & { name: string }, existingId?: string) => Promise<boolean>;
   onDelete: (id: string) => Promise<boolean>;
   onUploadPdf: (id: string, file: File) => Promise<void>;

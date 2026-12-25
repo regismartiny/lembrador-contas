@@ -10,6 +10,16 @@ const DEFAULT_REDIRECT_URL = 'http://localhost:9090/oauth2/callback';
 
 let _pendingAuth = null;
 
+function pendingTimeoutMs() {
+    const parsed = parseInt(process.env.GOOGLE_OAUTH_WAIT_TIMEOUT_MS || '120000', 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 120000;
+}
+
+function clearPendingAuth() {
+    if (_pendingAuth?.timer) clearTimeout(_pendingAuth.timer);
+    _pendingAuth = null;
+}
+
 function getRedirectUrl(keys) {
     return process.env.GOOGLE_OAUTH_REDIRECT_URL || keys?.web?.redirect_uris?.[0] || DEFAULT_REDIRECT_URL;
 }
@@ -44,6 +54,11 @@ async function authenticate() {
  */
 function getAuthenticatedClient(keys) {
     return new Promise((resolve, reject) => {
+        if (_pendingAuth) {
+            const previous = _pendingAuth;
+            clearPendingAuth();
+            previous.reject(new Error('Uma outra autorização OAuth já estava em andamento.'));
+        }
         const oAuth2Client = createOAuthClient(keys);
 
         fs.readFile(TOKEN_PATH, (err, token) => {
@@ -56,6 +71,13 @@ function getAuthenticatedClient(keys) {
                 });
                 _pendingAuth = { oAuth2Client, resolve, reject };
                 logger.info({ authorizationUrl: authorizeUrl }, 'Open this URL to authorize Google account');
+                const timer = setTimeout(() => {
+                    if (_pendingAuth?.resolve === resolve) {
+                        _pendingAuth = null;
+                        reject(new Error('Timeout aguardando autorização OAuth do Google.'));
+                    }
+                }, pendingTimeoutMs());
+                _pendingAuth.timer = timer;
             } else {
                 oAuth2Client.setCredentials(JSON.parse(token));
                 resolve(oAuth2Client);
@@ -73,6 +95,7 @@ async function handleOAuthCallback(code) {
     }
 
     const pending = _pendingAuth;
+    if (pending?.timer) clearTimeout(pending.timer);
     let oAuth2Client = pending?.oAuth2Client;
     if (!oAuth2Client) {
         const keys = await getKeysFile();

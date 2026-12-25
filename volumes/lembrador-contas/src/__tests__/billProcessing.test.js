@@ -295,6 +295,25 @@ describe('findActiveEmailBills', () => {
         const result = await billProcessing.findActiveEmailBills([bill], [{ month: 0, year: 2024 }]);
         expect(result).toEqual([]);
     });
+
+    test('marks the bill as ERROR when the configured data parser is unknown', async () => {
+        mockData.emails.push({
+            _id: 'bad-parser-email', address: 'fatura@corsan.com.br',
+            subject: 'Sua fatura', dataParser: 'NOT_A_PARSER',
+        });
+        try {
+            const bill = {
+                name: 'Water', valueSourceId: 'bad-parser-email',
+                dueDay: 15, users: [], icon: null, paymentType: 'PIX',
+            };
+            const result = await billProcessing.findActiveEmailBills([bill], [{ month: 10, year: 2026 }]);
+            expect(result).toHaveLength(1);
+            expect(result[0].status).toBe('ERROR');
+            expect(result[0].referencePeriod).toBe('11/2026');
+        } finally {
+            mockData.emails.length = 0;
+        }
+    });
 });
 
 // ---------------------------------------------------------------------------
