@@ -22,7 +22,7 @@ function checkNotificationsPermission() {
    return true;
 }
 
-const CACHE_NAME = 'lembrador-contas-v5';
+const CACHE_NAME = 'lembrador-contas-v6';
 const STATIC_ASSETS = [
    '/stylesheets/starter-template.css',
    '/main.js',
@@ -31,6 +31,7 @@ const STATIC_ASSETS = [
    '/jquery/jquery.min.js',
    '/popperjs/popper.min.js',
    '/favicon.ico',
+   '/brand/logo-mark.svg',
    '/app.webmanifest',
 ];
 
@@ -44,6 +45,7 @@ function isVendorStaticAsset(pathname) {
       pathname.startsWith('/images/') ||
       pathname.startsWith('/android/') ||
       pathname.startsWith('/ios/') ||
+      pathname.startsWith('/brand/') ||
       pathname === '/favicon.ico'
    );
 }

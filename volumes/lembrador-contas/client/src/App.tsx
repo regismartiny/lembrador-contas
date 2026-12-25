@@ -27,6 +27,7 @@ import {
   formatPeriodLong,
 } from './lib/format';
 import { WalletView } from './views/WalletView';
+import { BrandMark } from './components/Brand';
 import { ClosedPeriodConfirmModal } from './components/ClosedPeriodConfirmModal';
 
 const HouseholdView = lazy(() =>
@@ -600,9 +601,7 @@ export const App: React.FC = () => {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--wallet-bg)]">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-violet-600/20 border border-violet-500/40 flex items-center justify-center animate-pulse">
-            <Wallet className="w-6 h-6 text-violet-400" />
-          </div>
+          <BrandMark size={48} className="animate-pulse" />
           <span className="text-xs font-semibold text-[var(--wallet-muted)]">
             Carregando sua carteira...
           </span>
@@ -655,9 +654,7 @@ export const App: React.FC = () => {
       <header className="sticky top-0 z-30 backdrop-blur-xl bg-[var(--wallet-bg)]/80 border-b border-[var(--wallet-border)] no-print">
         <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white flex items-center justify-center shadow-md shadow-violet-600/25">
-              <Wallet className="w-4 h-4" />
-            </div>
+            <BrandMark size={36} />
             <div>
               <div className="text-sm font-black tracking-tight leading-none">
                 Lembrador de Contas
@@ -682,7 +679,7 @@ export const App: React.FC = () => {
                   onClick={() => changeTab(item.id)}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
                     active
-                      ? 'bg-violet-600 text-white shadow-xs'
+                      ? 'bg-[var(--wallet-accent)] text-white shadow-xs'
                       : 'text-[var(--wallet-muted)] hover:text-[var(--wallet-text)]'
                   }`}
                 >
@@ -704,7 +701,7 @@ export const App: React.FC = () => {
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4 text-amber-400" />
               ) : (
-                <Moon className="w-4 h-4 text-violet-600" />
+                <Moon className="w-4 h-4 text-[var(--wallet-accent)]" />
               )}
             </button>
 
@@ -832,7 +829,7 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition cursor-pointer ${
-                  active ? 'text-violet-400' : 'text-[var(--wallet-muted)]'
+                  active ? 'text-[var(--wallet-accent)]' : 'text-[var(--wallet-muted)]'
                 }`}
               >
                 <Icon className="w-5 h-5" />
