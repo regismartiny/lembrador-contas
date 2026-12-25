@@ -1,6 +1,5 @@
 import { describe, test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
 describe('emailUtils Gmail loading', () => {
@@ -28,7 +27,9 @@ describe('emailUtils Gmail loading', () => {
             if (gmailModuleLoads !== 1) throw new Error('Gmail did not load on first operation');
         `;
         const result = spawnSync(process.execPath, ['-e', script], {
-            cwd: tmpdir(),
+            // Workspace-local cwd (system temp dir may be unwritable via
+            // shim/spawn wrappers); the script uses absolute module paths.
+            cwd: import.meta.dir,
             encoding: 'utf8',
         });
 

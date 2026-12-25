@@ -1,6 +1,5 @@
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 
 import corsanAuth, {
@@ -42,6 +41,15 @@ const PDF_FIXTURE_AEGEA_LAYOUT = makePDFData([
 ]);
 
 const _originalFetch = globalThis.fetch;
+
+// Workspace-local temp base instead of os.tmpdir(): the system temp directory
+// may be unwritable when tests run through a shim/spawn wrapper (EPERM on
+// mkdtemp), while the project directory is always writable.
+function makeTempDir(prefix) {
+    const base = path.join(import.meta.dir, '.tmp');
+    fs.mkdirSync(base, { recursive: true });
+    return fs.mkdtempSync(path.join(base, prefix));
+}
 
 function jsonResponse(obj, status = 200) {
     const str = JSON.stringify(obj);
@@ -97,7 +105,7 @@ describe('corsanAuth OAuth2 PKCE & refresh_token flow', () => {
     let tokenFile;
 
     beforeEach(() => {
-        tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'corsan-auth-test-'));
+        tempDir = makeTempDir('corsan-auth-test-');
         tokenFile = path.join(tempDir, 'corsan-oauth.json');
         corsanAuth.setTokenFilePath(tokenFile);
         corsanAuth.clearAuthStateForTests();
@@ -111,7 +119,7 @@ describe('corsanAuth OAuth2 PKCE & refresh_token flow', () => {
         corsanAuth.setTokenFilePath(null);
         delete process.env.CORSAN_CLIENT_ID;
         delete process.env.CORSAN_API_SCOPE;
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
     });
 
     test('validates pasted MSAL refresh_token (or JSON entry) and persists rolling token to disk', async () => {
@@ -201,7 +209,7 @@ describe('corsanEmailParser authenticated API fetch & testConnector', () => {
     let tempDir;
 
     beforeEach(async () => {
-        tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'corsan-api-test-'));
+        tempDir = makeTempDir('corsan-api-test-');
         corsanAuth.setTokenFilePath(path.join(tempDir, 'corsan-oauth.json'));
         corsanAuth.clearAuthStateForTests();
         clearSessionCache();
@@ -230,7 +238,7 @@ describe('corsanEmailParser authenticated API fetch & testConnector', () => {
         delete process.env.CORSAN_API_SCOPE;
         delete process.env.CORSAN_APIM_SUBSCRIPTION_KEY;
         delete process.env.CORSAN_TENANT_ID;
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
     });
 
     test('fetches open and paid invoices via Bearer token, downloads PDF, and deduplicates concurrent periods', async () => {
