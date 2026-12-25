@@ -4,11 +4,13 @@ A personal bill-tracking web application. Keeps track of recurring bills, fetche
 
 ## Features
 
+- **Household Wallet SPA** (React 19 + Vite): `/carteira` with deep links `/app/casa`, `/app/fontes`, `/app/ajustes` and `/app/notificacoes`, plus legacy EJS pages
 - Dashboard with per-user bill list, grouped by payment type (PIX, Dinheiro)
 - Three value sources per bill: **Table** (manual entry), **Email** (parsed from Gmail), **API** (HTTP fetch + JSON path)
-- Web Push notifications (PWA-ready, requires VAPID keys)
+- CORSAN/Aegea connector (OAuth2 + API Gateway) for water bills via email and API
+- Web Push notifications (PWA-ready, requires VAPID keys) via the JSON API `/api/notifications/push/*` and `/api/notifications/devices/*`
 - Multi-layer authentication: Cloudflare Access JWT auto-login, email + shared password login, admin role for write operations
-- Bill processing: computes active bills for previous / current / next month
+- Bill processing: computes active bills for previous / current / next month, with closed-period locking and SSE progress (`/api/sync/stream`)
 - Bill reports: consolidated or per-user monthly bill reports with split summary, print/PDF view, and CSV export
 - Database backup & restore: export all collections as a `.zip` archive and import `.zip` backups (full replace or merge by ID, admin only)
 
@@ -104,6 +106,7 @@ Copy `.env.example` to `.env` and fill in the values below.
 | `CORSAN_*` | No | CORSAN/Aegea connector credentials: `CORSAN_CLIENT_ID`, `CORSAN_API_SCOPE`, `CORSAN_APIM_SUBSCRIPTION_KEY`, `CORSAN_TENANT_ID`, `CORSAN_CPF`, `CORSAN_MATRICULA`, `CORSAN_REFRESH_TOKEN` |
 | `REMINDER_DAYS` | No | Days before due date to send reminders (default `3`) |
 | `NOTIFICATION_CHECK_INTERVAL` | No | Scheduler interval in ms (default `3600000`) |
+| `NOTIFICATION_DEDUPE_WINDOW_DAYS` | No | Days of reminder history loaded for dedupe checks (default `14`) |
 | `DOWNLOADS_RETENTION_DAYS` | No | Days to retain downloaded PDFs before cleanup of unreferenced files (default `7`) |
 
 ### Generating VAPID keys
@@ -119,7 +122,9 @@ node -e "const wp=require('web-push'); const k=wp.generateVAPIDKeys(); console.l
 - **Helmet** — sets security-related HTTP headers (CSP disabled because the app uses inline scripts and CDN resources)
 - **CSRF** — double-submit cookie pattern via csrf-csrf; tokens are exposed to EJS views as `csrfToken` and validated on all POST requests (`_csrf` body field or `x-csrf-token` header)
 - **Rate limiting** — 1000 requests per 15 minutes per IP on all routes; login route has a stricter 10-attempt / 15-minute limiter
-- **Input validation** — `validateBody` middleware checks required fields, patterns, enums, and ranges; `validateObjectId` rejects malformed MongoDB ObjectIds
+- **Input validation** — `validateBody` middleware checks required fields, patterns, enums, and ranges; `validateObjectId` rejects malformed MongoDB ObjectIds with 400 (also on legacy `/update` routes and `/api/notifications/devices/:id`)
+- **SSRF guard** — external API URLs are DNS-resolved before fetching and blocked if any resolved address is private/loopback/metadata; fetches use `redirect: 'error'` (no redirect following)
+- **Push ownership** — `POST /notifications/test` with an `endpoint` only targets the caller's own devices (403 otherwise); push registration via `/api` is authenticated per user
 - **Cloudflare Access** — optional auto-login via JWT verification when `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` are set. Explicit login (email + password) overrides Cloudflare auth
 - **Admin role** — User model has an `admin` boolean flag. The `requireAdmin` middleware protects write operations (bill processing, payments, and data deletion). Non-admin users can view but not modify data
 
@@ -156,9 +161,17 @@ Each bill has a **Value Source Type** that determines how the amount is fetched 
 | `GET` | `/tables/list` | Table list |
 | `GET` | `/emails/list` | Email source list |
 | `GET` | `/apis/list` | API source list |
-| `GET` | `/notifications/push/public_key` | Get VAPID public key |
-| `POST` | `/notifications/push/register` | Register push subscription |
-| `POST` | `/notifications/push/send` | Send push notification to all subscribers (admin only) |
+| `GET` | `/notifications/push/public_key` | Get VAPID public key (legacy; SPA uses `/api/notifications/push/public_key`) |
+| `POST` | `/notifications/push/register` | Register push subscription (legacy; SPA uses `/api/notifications/push/register`) |
+| `POST` | `/notifications/push/send` | Send push notification to all subscribers (admin only; SPA uses `/api/notifications/push/send`) |
+| `GET` | `/carteira` | Household Wallet SPA shell |
+| `GET` | `/api/session` | Session status + CSRF token |
+| `GET` | `/api/bootstrap` | Hydrate active bills, residents and closed periods |
+| `GET` | `/api/sync/stream` | SSE progress for bill processing (heartbeat every 15s) |
+| `POST` | `/api/active-bills/:id/toggle-paid` | Toggle paid state (admin only) |
+| `POST` | `/api/notifications/push/register` | Register push subscription (authenticated) |
+| `POST` | `/api/notifications/push/send` | Trigger reminder check (admin only) |
+| `PATCH/DELETE` | `/api/notifications/devices/:id` | Rename/toggle/delete a device (owner or admin) |
 | `GET` | `/reports` | Bill report page with filters, user split summary, and print/PDF layout |
 | `GET` | `/reports/export.csv` | Export filtered bill report as `.csv` |
 | `GET` | `/backup` | Database backup & restore management page (admin only) |
@@ -188,6 +201,11 @@ src/
   util/
     asyncHandler.js      # Async error wrapper for route handlers
     billProcessing.js    # Bill processing logic (periods, grouping, totals)
+    urlValidator.js      # SSRF guard (DNS resolution + private-IP block)
+    googleAuth.js        # Gmail OAuth2 flow with timeout
+    downloadsCleanup.js  # Retention cleanup preserving referenced PDFs
+    notificationScheduler.js # Reminder evaluation and push dispatch
+    periodLock.js        # Closed-period locking
     logger.js            # Pino logger instance
     base64Util.js        # Base64 encoding/decoding helpers
     emailUtils.js        # Email-related utilities
@@ -198,6 +216,7 @@ src/
   views/                 # EJS templates
   public/                # Static assets (CSS, JS, service worker)
   __tests__/             # Test files (Bun test runner)
+client/                  # React 19 + Vite SPA (src/, built to dist/client)
 ```
 
 ---
@@ -214,7 +233,7 @@ src/
 
 ## Testing
 
-Tests use Bun's built-in test runner. The `src/__tests__/` directory covers middleware, utilities, parsers, and route handlers (count changes as features land).
+Tests use Bun's built-in test runner. The `src/__tests__/` directory covers middleware, utilities, parsers, and route handlers (376 tests across 38 files at the time of writing, including the E2E flow in `e2e-flow.test.js`).
 
 ```bash
 bun run test              # run all tests

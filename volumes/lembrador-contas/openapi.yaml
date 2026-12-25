@@ -9,7 +9,7 @@ info:
     **Authentication:** All routes (except `/health`, `/login`, `/logout`) require
     an active session. Set the `APP_PASSWORD` environment variable to enable the
     passphrase gate; leave it unset to disable auth entirely (dev mode).
-  version: "1.5.0"
+  version: "1.6.0"
 
 servers:
   - url: http://localhost:9090
@@ -38,6 +38,8 @@ tags:
     description: Database backup and restore
   - name: reports
     description: Bill reports and CSV export
+  - name: api
+    description: Household Wallet JSON/SSE API (SPA)
 
 # ---------------------------------------------------------------------------
 # Shared schemas
@@ -208,7 +210,7 @@ paths:
     get:
       tags: [health]
       summary: Health check
-      description: Returns `{ status: "ok" }`. Used by Docker health checks and load balancers. Public — no authentication required.
+      description: 'Returns { status: "ok" }. Used by Docker health checks and load balancers. Public — no authentication required.'
       responses:
         "200":
           description: Service is healthy
@@ -843,6 +845,152 @@ paths:
       responses:
         "201":
           description: Notifications dispatched
+
+  # ── API (Household Wallet SPA) ───────────────────────────────────────────
+
+  /api/session:
+    get:
+      tags: [api]
+      summary: Session status and CSRF token
+      responses:
+        "200":
+          description: Session info
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated: { type: boolean }
+                  isAdmin: { type: boolean }
+                  csrfToken: { type: string }
+
+  /api/bootstrap:
+    get:
+      tags: [api]
+      summary: Hydrate active bills, residents and closed periods
+      responses:
+        "200":
+          description: Bootstrap payload
+          content:
+            application/json:
+              schema: { type: object }
+
+  /api/sync/stream:
+    get:
+      tags: [api]
+      summary: SSE progress for bill processing
+      description: 'Streams progress events (heartbeat ": ping" every 15s). Requires CSRF/session auth.'
+      responses:
+        "200":
+          description: text/event-stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+
+  /api/active-bills/{id}/toggle-paid:
+    post:
+      tags: [api]
+      summary: Toggle paid state (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                paid: { type: boolean }
+      responses:
+        "200":
+          description: Updated active bill
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: Invalid ID
+        "404":
+          description: Bill not found
+
+  /api/notifications/push/public_key:
+    get:
+      tags: [api, notifications]
+      summary: Get VAPID public key (authenticated)
+      responses:
+        "200":
+          description: VAPID public key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  publicKey: { type: string }
+
+  /api/notifications/push/register:
+    post:
+      tags: [api, notifications]
+      summary: Register a push subscription (authenticated)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PushSubscription' }
+      responses:
+        "200":
+          description: Subscription registered (or already existed)
+
+  /api/notifications/push/send:
+    post:
+      tags: [api, notifications]
+      summary: Trigger reminder check (admin only)
+      responses:
+        "200":
+          description: Reminder check dispatched
+          content:
+            application/json:
+              schema: { type: object }
+
+  /api/notifications/devices/{id}:
+    patch:
+      tags: [api, notifications]
+      summary: Rename or toggle a device (owner or admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                deviceLabel: { type: string }
+      responses:
+        "200":
+          description: Updated device
+          content:
+            application/json:
+              schema: { type: object }
+        "400":
+          description: Invalid ID or missing label
+        "403":
+          description: Not the device owner
+        "404":
+          description: Device not found
+    delete:
+      tags: [api, notifications]
+      summary: Delete a device (owner or admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Device deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  id: { type: string }
 
   # ── Backup ────────────────────────────────────────────────────────────────
 
