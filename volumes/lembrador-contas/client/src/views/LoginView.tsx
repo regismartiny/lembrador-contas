@@ -32,7 +32,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoggedIn }) => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--wallet-bg)]">
+    <div className="min-h-dvh flex items-center justify-center px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] bg-[var(--wallet-bg)]">
       <div className="w-full max-w-sm rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border-strong)] p-7 shadow-2xl space-y-6">
         <div className="text-center space-y-2">
           <BrandMark size={56} className="mx-auto shadow-lg" />

@@ -23,7 +23,7 @@ export const ClosedPeriodConfirmModal: React.FC<ClosedPeriodConfirmModalProps> =
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+      className="fixed inset-0 z-[60] flex items-center justify-center px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] bg-black/70 backdrop-blur-sm"
       onClick={() => {
         if (!busy) onCancel();
       }}

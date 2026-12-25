@@ -599,7 +599,7 @@ export const App: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--wallet-bg)]">
+      <div className="min-h-dvh flex items-center justify-center bg-[var(--wallet-bg)]">
         <div className="flex flex-col items-center gap-3">
           <BrandMark size={48} className="animate-pulse" />
           <span className="text-xs font-semibold text-[var(--wallet-muted)]">
@@ -639,7 +639,7 @@ export const App: React.FC = () => {
     : null;
 
   return (
-    <div className="min-h-screen pb-24 md:pb-10 bg-[var(--wallet-bg)] text-[var(--wallet-text)]">
+    <div className="min-h-dvh pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-10 bg-[var(--wallet-bg)] text-[var(--wallet-text)]">
       {bootError && (
         <div className="max-w-5xl mx-auto px-4 pt-4">
           <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs px-4 py-3 flex items-center justify-between gap-3">
@@ -651,7 +651,7 @@ export const App: React.FC = () => {
         </div>
       )}
       {/* Top App Bar */}
-      <header className="sticky top-0 z-30 backdrop-blur-xl bg-[var(--wallet-bg)]/80 border-b border-[var(--wallet-border)] no-print">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] backdrop-blur-xl bg-[var(--wallet-bg)]/95 border-b border-[var(--wallet-border)] no-print">
         <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <BrandMark size={36} />
@@ -896,7 +896,7 @@ export const App: React.FC = () => {
 
       {/* Floating Feedback Toast */}
       {toast && (
-        <div aria-live="polite" role="status" className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[var(--wallet-text)] text-[var(--wallet-bg)] text-xs font-extrabold shadow-2xl flex items-center gap-2 animate-sheet-up">
+        <div aria-live="polite" role="status" className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom)+0.75rem)] md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[var(--wallet-text)] text-[var(--wallet-bg)] text-xs font-extrabold shadow-2xl flex items-center gap-2 animate-sheet-up">
           <CheckCircle2 className="w-4 h-4 text-emerald-500" />
           {toast}
         </div>
