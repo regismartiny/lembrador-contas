@@ -54,7 +54,7 @@ router.get('/edit/:id', requireAdmin, validateObjectId('id'), asyncHandler(async
 router.post('/update', requireAdmin, validateBody({
     id: { required: true, message: 'ID é obrigatório.' },
     name: { required: true, trim: true, message: 'Nome é obrigatório.' }
-}), asyncHandler(async function (req, res) {
+}), validateObjectId('id'), asyncHandler(async function (req, res) {
     const tableId = req.body.id
     const name = req.body.name
     const data = parseData(req.body)

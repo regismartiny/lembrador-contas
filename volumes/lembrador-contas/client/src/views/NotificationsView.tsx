@@ -34,7 +34,7 @@ import type {
   PaymentType,
 } from '../types';
 import { apiFetch } from '../lib/api';
-import { formatBRL } from '../lib/format';
+import { formatBRL, formatDateTimeBR, urlB64ToUint8Array } from '../lib/format';
 
 interface NotificationsViewProps {
   bills: ConfiguredBill[];
@@ -58,17 +58,6 @@ const PAYMENT_OPTIONS: Array<{ id: PaymentType; label: string }> = [
   { id: 'PIX', label: 'PIX' },
   { id: 'DINHEIRO', label: 'Dinheiro' },
 ];
-
-function urlB64ToUint8Array(base64String: string): Uint8Array {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; ++i) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
-}
 
 function detectFriendlyDeviceName(): string {
   if (typeof navigator === 'undefined') return 'Navegador';
@@ -96,17 +85,7 @@ function detectFriendlyDeviceName(): string {
   return `${browser} — ${os}`;
 }
 
-function formatDateTimeBR(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
+
 
 function reasonBadgeClass(reason: string): string {
   switch (reason) {
@@ -309,7 +288,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
         userVisibleOnly: true,
         applicationServerKey: appKey as unknown as BufferSource,
       });
-      await apiFetch('/notifications/push/register', {
+      await apiFetch('/api/notifications/push/register', {
         method: 'POST',
         body: JSON.stringify({
           subscription: sub,

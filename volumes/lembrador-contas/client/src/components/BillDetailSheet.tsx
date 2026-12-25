@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   CheckCircle2,
@@ -33,7 +33,7 @@ interface BillDetailSheetProps {
   availablePdfs: AvailablePdfFile[];
   isAdmin: boolean;
   onClose: () => void;
-  onTogglePaid: (bill: ActiveBillItem) => Promise<void>;
+  onTogglePaid: (bill: ActiveBillItem) => Promise<boolean>;
   onSave: (payload: Partial<ActiveBillItem> & { name: string }, existingId?: string) => Promise<boolean>;
   onDelete: (id: string) => Promise<boolean>;
   onUploadPdf: (id: string, file: File) => Promise<void>;
@@ -72,6 +72,21 @@ export const BillDetailSheet: React.FC<BillDetailSheetProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const prevBillKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    // Reset only when the sheet switches to a different bill / new mode.
+    // Background refreshes deliver a new `bill` object for the same _id;
+    // resetting on every refresh would wipe in-progress edits.
+    const key = isNew ? 'new' : bill?._id ?? null;
+    if (key === prevBillKeyRef.current) return;
+    prevBillKeyRef.current = key;
     if (isNew) {
       const todayIso = new Date().toISOString().slice(0, 10);
       setName('');
@@ -206,6 +221,9 @@ export const BillDetailSheet: React.FC<BillDetailSheetProps> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isNew ? 'Novo lançamento' : 'Detalhes da fatura'}
         className="animate-sheet-up w-full md:max-w-xl bg-[var(--wallet-surface)] border-t md:border-t-0 md:border-l border-[var(--wallet-border-strong)] rounded-t-3xl md:rounded-none max-h-[92vh] md:max-h-screen flex flex-col overflow-hidden shadow-2xl"
         onClick={e => e.stopPropagation()}
       >

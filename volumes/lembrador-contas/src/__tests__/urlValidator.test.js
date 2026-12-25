@@ -1,5 +1,5 @@
 import { describe, test, expect, afterEach } from 'bun:test';
-import { validateExternalApiUrl } from '../util/urlValidator.js';
+import { validateExternalApiUrl, validateExternalApiUrlAsync } from '../util/urlValidator.js';
 
 afterEach(() => {
     delete process.env.ALLOW_PRIVATE_API_URLS;
@@ -37,5 +37,10 @@ describe('validateExternalApiUrl', () => {
         process.env.ALLOW_PRIVATE_API_URLS = 'true';
         expect(validateExternalApiUrl('http://127.0.0.1:8080/api').valid).toBe(true);
         expect(validateExternalApiUrl('http://192.168.1.10/api').valid).toBe(true);
+    });
+
+    test('async validation still blocks private literal IPs and allows public hosts', async () => {
+        expect((await validateExternalApiUrlAsync('http://169.254.169.254/latest/meta-data/')).valid).toBe(false);
+        expect((await validateExternalApiUrlAsync('https://api.example.com/price')).valid).toBe(true);
     });
 });

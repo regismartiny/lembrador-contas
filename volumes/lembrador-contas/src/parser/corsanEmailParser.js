@@ -17,7 +17,6 @@ function getInitialTenantId() {
     return corsanAuth.getInitialTenantId();
 }
 
-const DOWNLOADS_RETENTION_DAYS = parseInt(process.env.DOWNLOADS_RETENTION_DAYS || '7', 10);
 const SNAPSHOT_TTL_MS = 30_000;
 
 const MONTH_MAP = {
@@ -61,33 +60,9 @@ function clearSessionCache() {
     _cachedCorsanTenantId = null;
 }
 
-// Non-blocking cleanup of old downloads
-async function cleanupDownloads() {
-    try {
-        const files = await fs.promises.readdir(DOWNLOADS_DIR);
-        const now = Date.now();
-        const maxAge = DOWNLOADS_RETENTION_DAYS * 24 * 60 * 60 * 1000;
-        for (const file of files) {
-            if (file.startsWith('.')) continue;
-            const filePath = path.join(DOWNLOADS_DIR, file);
-            try {
-                const stat = await fs.promises.stat(filePath);
-                if (now - stat.mtimeMs > maxAge) {
-                    await fs.promises.unlink(filePath);
-                    logger.debug({ file }, 'Removed old download');
-                }
-            } catch {
-                // ignore individual file errors
-            }
-        }
-    } catch (e) {
-        if (e?.code !== 'ENOENT') {
-            logger.warn({ err: e }, 'Failed to clean up downloads directory');
-        }
-    }
-}
-
-cleanupDownloads();
+// Downloads cleanup moved to util/downloadsCleanup.js: it now runs after the
+// MongoDB connection is established and never deletes files referenced by an
+// ActiveBill (user-uploaded invoice PDFs).
 
 // ---------------------------------------------------------------------------
 // Authenticated Aegea / Corsan HTTP Client (No Puppeteer, No reCAPTCHA)

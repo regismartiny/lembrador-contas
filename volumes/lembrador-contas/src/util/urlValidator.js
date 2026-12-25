@@ -1,3 +1,5 @@
+import dns from 'node:dns';
+
 function isPrivateIPv4(ip) {
     const parts = ip.split('.').map(Number);
     if (parts.length !== 4 || parts.some(p => !Number.isInteger(p) || p < 0 || p > 255)) {
@@ -62,6 +64,17 @@ function isPrivateHostname(hostname) {
     return false;
 }
 
+function isPrivateIP(ip) {
+    const addr = String(ip).trim().toLowerCase();
+    return isPrivateHostname(addr);
+}
+
+function isLiteralIP(hostname) {
+    const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (host.includes(':')) return true;
+    return /^\d+\.\d+\.\d+\.\d+$/.test(host);
+}
+
 export function validateExternalApiUrl(urlStr) {
     if (typeof urlStr !== 'string' || !urlStr.trim()) {
         return { valid: false, error: 'URL é obrigatória.' };
@@ -85,4 +98,27 @@ export function validateExternalApiUrl(urlStr) {
     return { valid: true, url: parsed };
 }
 
-export default { validateExternalApiUrl };
+export async function validateExternalApiUrlAsync(urlStr) {
+    const syncCheck = validateExternalApiUrl(urlStr);
+    if (!syncCheck.valid) return syncCheck;
+    if (process.env.ALLOW_PRIVATE_API_URLS === 'true') return syncCheck;
+    const hostname = syncCheck.url.hostname;
+    if (isLiteralIP(hostname)) return syncCheck;
+
+    try {
+        const addresses = await dns.promises.lookup(hostname, { all: true });
+        for (const entry of addresses) {
+            if (isPrivateIP(entry.address)) {
+                return {
+                    valid: false,
+                    error: 'URL resolve para um endereço interno ou privado não permitido.',
+                };
+            }
+        }
+    } catch {
+        // DNS failure: fetch will fail on its own; do not block here.
+    }
+    return syncCheck;
+}
+
+export default { validateExternalApiUrl, validateExternalApiUrlAsync };

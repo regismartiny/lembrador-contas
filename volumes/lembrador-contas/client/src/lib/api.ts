@@ -47,11 +47,18 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     headers,
   });
 
+  if (response.redirected) {
+    throw new ApiError('Sessão expirada. Faça login novamente.', 401, true);
+  }
+
   if (response.status === 204) {
     return {} as T;
   }
 
-  const data = await response.json().catch(() => ({}));
+  const contentType = response.headers.get('content-type') || '';
+  const data = contentType.includes('application/json')
+    ? await response.json().catch(() => ({}))
+    : {};
   if (!response.ok) {
     throw new ApiError(
       data?.error || data?.message || `Erro HTTP ${response.status}`,

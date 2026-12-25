@@ -200,7 +200,7 @@ router.get('/user-bill-list', asyncHandler(async function (req, res) {
 
 /* Process bills. */
 router.post('/processBills', requireAdmin, asyncHandler(async function (req, res) {
-    const bills = await db.Bill.find().lean()
+    const bills = await db.Bill.find({ status: { $ne: 'INACTIVE' } }).lean()
     const allowClosedPeriods = hasClosedPeriodConfirmation(req)
     const result = await billProcessing.processBills(bills, req.query.periods, null, { allowClosedPeriods })
     if (result?.skipped) {
@@ -380,7 +380,12 @@ router.post('/paybill/:id', requireAdmin, validateObjectId('id'), asyncHandler(a
             return res.status(423).json(buildClosedPeriodError([existingPeriod]))
         }
     }
-    await db.ActiveBill.findOneAndUpdate({ _id: req.params.id }, { $set: { status: 'PAID' } }, { new: true })
+    const now = new Date()
+    await db.ActiveBill.findOneAndUpdate(
+        { _id: req.params.id },
+        { $set: { status: 'PAID', paidAt: now, paidBy: req.session?.email || 'Admin', updated_at: now } },
+        { new: true }
+    )
     res.redirect('/dashboard')
 }));
 

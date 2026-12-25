@@ -1,6 +1,8 @@
 # Plano de Implementação v2 — Lembrador de Contas
 
 > Plano de correções e melhorias estruturado em fases, baseado na revisão de código de **2026-11-23** (pós-execução do `PLANO-IMPLEMENTACAO.md`).
+>
+> **Status:** as fases P1, P2 e P3 deste plano foram implementadas e verificadas (lint, build e `bun test` — 376 testes, 38 arquivos, incluindo o E2E `e2e-flow.test.js`) no PR [#29](https://github.com/regismartiny/lembrador-contas/pull/29) (`fix/p1-p2-review`). Itens que exigem decisão de produto (ex.: TTL do histórico de lembretes) foram tratados com janelas configuráveis (`NOTIFICATION_DEDUPE_WINDOW_DAYS`) em vez de expiração automática.
 > Cada item contém **alvo** (`arquivo:linha`), **problema**, **mudança proposta**, **critério de aceite** e **verificação**.
 
 ---

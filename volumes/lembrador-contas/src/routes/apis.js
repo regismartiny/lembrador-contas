@@ -6,7 +6,7 @@ import db from '../db.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import { validateBody } from '../middleware/validate.js';
-import { validateExternalApiUrl } from '../util/urlValidator.js';
+import { validateExternalApiUrlAsync } from '../util/urlValidator.js';
 
 const router = express.Router();
 
@@ -37,7 +37,7 @@ router.post('/add', requireAdmin, validateBody({
 }), asyncHandler(async function (req, res) {
     const name = req.body.name
     const url = req.body.url
-    const urlCheck = validateExternalApiUrl(url);
+    const urlCheck = await validateExternalApiUrlAsync(url);
     if (!urlCheck.valid) {
         return res.status(400).json({ error: urlCheck.error });
     }
@@ -65,11 +65,11 @@ router.post('/update', requireAdmin, validateBody({
     id: { required: true, message: 'ID é obrigatório.' },
     name: { required: true, trim: true, message: 'Nome é obrigatório.' },
     url: { required: true, trim: true, message: 'URL é obrigatória.' }
-}), asyncHandler(async function (req, res) {
+}), validateObjectId('id'), asyncHandler(async function (req, res) {
     const apiId = req.body.id;
     const name = req.body.name;
     const url = req.body.url;
-    const urlCheck = validateExternalApiUrl(url);
+    const urlCheck = await validateExternalApiUrlAsync(url);
     if (!urlCheck.valid) {
         return res.status(400).json({ error: urlCheck.error });
     }

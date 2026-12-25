@@ -231,8 +231,9 @@ describe('Notification API v1 routes (/api/notifications/*)', () => {
     });
 
     test('device toggle, rename, delete, test push, trigger-check, and history clear work end-to-end', async () => {
+        const validId = '507f1f77bcf86cd799439011';
         mockData.pushSubscriptions.push({
-            _id: 'sub-99',
+            _id: validId,
             endpoint: 'https://push.example.com/device-99',
             keys: { p256dh: 'k99', auth: 'a99' },
             deviceLabel: 'Meu Celular',
@@ -240,7 +241,7 @@ describe('Notification API v1 routes (/api/notifications/*)', () => {
         });
 
         // Rename
-        const renameRes = await fetch(`${baseUrl}/api/notifications/devices/sub-99`, {
+        const renameRes = await fetch(`${baseUrl}/api/notifications/devices/${validId}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ deviceLabel: 'Pixel 9' }),
@@ -259,7 +260,7 @@ describe('Notification API v1 routes (/api/notifications/*)', () => {
         expect(mockData.reminders.some(r => r.reason === 'TEST')).toBe(true);
 
         // Toggle off
-        const toggleRes = await fetch(`${baseUrl}/api/notifications/devices/sub-99/toggle`, {
+        const toggleRes = await fetch(`${baseUrl}/api/notifications/devices/${validId}/toggle`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ enabled: false }),
@@ -275,7 +276,7 @@ describe('Notification API v1 routes (/api/notifications/*)', () => {
         expect(mockData.reminders).toHaveLength(0);
 
         // Delete device
-        const delRes = await fetch(`${baseUrl}/api/notifications/devices/sub-99`, {
+        const delRes = await fetch(`${baseUrl}/api/notifications/devices/${validId}`, {
             method: 'DELETE',
         });
         expect(delRes.status).toBe(200);

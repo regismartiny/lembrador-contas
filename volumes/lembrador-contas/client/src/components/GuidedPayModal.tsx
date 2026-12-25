@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Zap,
@@ -23,7 +23,7 @@ interface GuidedPayModalProps {
   users: ResidentUser[];
   scopeUserId: string;
   onClose: () => void;
-  onPayBill: (bill: ActiveBillItem) => Promise<void>;
+  onPayBill: (bill: ActiveBillItem) => Promise<boolean>;
 }
 
 export const GuidedPayModal: React.FC<GuidedPayModalProps> = ({
@@ -38,6 +38,14 @@ export const GuidedPayModal: React.FC<GuidedPayModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [showPdf, setShowPdf] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const usersById = new Map(users.map(u => [u._id, u]));
   const totalCount = bills.length;
@@ -66,7 +74,11 @@ export const GuidedPayModal: React.FC<GuidedPayModalProps> = ({
     if (!current || busy) return;
     setBusy(true);
     try {
-      await onPayBill(current);
+      // Only advance and count the bill as paid when the toggle was
+      // actually persisted; on failure/cancel stay on the current bill
+      // (the parent already shows the error toast).
+      const paid = await onPayBill(current);
+      if (!paid) return;
       navigator.vibrate?.([15, 30, 20]);
       setPaidIds(prev => [...prev, current._id]);
       setShowPdf(false);
@@ -82,6 +94,9 @@ export const GuidedPayModal: React.FC<GuidedPayModalProps> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Modo Pagamento Guiado"
         className="animate-sheet-up w-full max-w-md rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border-strong)] p-6 shadow-2xl space-y-5"
         onClick={e => e.stopPropagation()}
       >

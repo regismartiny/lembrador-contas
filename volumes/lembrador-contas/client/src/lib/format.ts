@@ -198,6 +198,23 @@ export function formatDateTime(isoDate: string | null): string {
   });
 }
 
+/** Alias kept for views that formatted timestamps with day/month + hour/minute. */
+export function formatDateTimeBR(iso: string | null | undefined): string {
+  return formatDateTime(iso ?? null);
+}
+
+/** Converts a base64url VAPID public key to bytes for PushManager.subscribe. */
+export function urlB64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 export type UrgencyKind = 'paid' | 'error' | 'overdue' | 'today' | 'soon' | 'upcoming';
 
 export function computeBillUrgency(

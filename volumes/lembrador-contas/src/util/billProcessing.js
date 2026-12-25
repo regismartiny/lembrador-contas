@@ -1,6 +1,6 @@
 import db from '../db.js';
 import logger from './logger.js';
-import { validateExternalApiUrl } from './urlValidator.js';
+import { validateExternalApiUrlAsync } from './urlValidator.js';
 import { getBillPeriodKey, getClosedPeriodsFromDb, sortPeriodKeys } from './periodLock.js';
 
 let _processingLock = false;
@@ -45,7 +45,23 @@ async function processBills(bills, selectedPeriods, onProgress, options = {}) {
     try {
         const billsSourceTable = bills.filter(bill => db.ValueSourceTypeEnum[bill.valueSourceType]==db.ValueSourceTypeEnum.TABLE)
         const tableMap = await loadSourcesById(db.Table, billsSourceTable)
-        const periods = selectedPeriods ? JSON.parse(selectedPeriods) : await getDefaultPeriods(billsSourceTable, tableMap)
+        let periods
+        if (selectedPeriods) {
+            try {
+                periods = JSON.parse(selectedPeriods)
+            } catch {
+                const parseError = new Error('Parâmetro periods inválido.')
+                parseError.status = 400
+                throw parseError
+            }
+            if (!Array.isArray(periods)) {
+                const parseError = new Error('Parâmetro periods deve ser um array.')
+                parseError.status = 400
+                throw parseError
+            }
+        } else {
+            periods = await getDefaultPeriods(billsSourceTable, tableMap)
+        }
         logger.info({ periods, billCount: bills.length }, 'Processing bills')
 
         const billsSourceEmail = bills.filter(bill => db.ValueSourceTypeEnum[bill.valueSourceType]==db.ValueSourceTypeEnum.EMAIL)
@@ -294,7 +310,23 @@ async function findEmailBills(bill, period, preloadedEmail = undefined) {
         logger.warn({ billId: bill._id?.toString() }, 'Email configuration for bill was not found')
         return bills
     }
-    const parsedDataList = await parseEmailData(email, period)
+    let parsedDataList
+    try {
+        parsedDataList = await parseEmailData(email, period)
+    } catch (err) {
+        logger.error({ err, billId: bill._id?.toString(), dataParser: email.dataParser }, 'Failed to parse email-backed bill; marking it as ERROR')
+        bills.push(new db.ActiveBill({
+            billId: bill._id || null,
+            company: bill.company || '',
+            valueSourceType: 'EMAIL',
+            users: bill.users, name: bill.name,
+            dueDate: getDateFromPeriod(period, bill.dueDay),
+            icon: bill.icon, paymentType: bill.paymentType,
+            referencePeriod: String(period.month + 1).padStart(2, '0') + '/' + period.year,
+            status: 'ERROR',
+        }))
+        return bills
+    }
 
     for (const parsedData of parsedDataList) {
         let users = bill.users
@@ -320,7 +352,11 @@ async function findEmailBills(bill, period, preloadedEmail = undefined) {
 }
 
 async function parseEmailData(email, period) {
-    const parserModule = await import(`../parser/${db.DataParserEnum[email.dataParser]}`);
+    const parserKey = db.DataParserEnum[email.dataParser]
+    if (!parserKey) {
+        throw new Error(`Unknown data parser '${email.dataParser}' for email '${email.address}'`)
+    }
+    const parserModule = await import(`../parser/${parserKey}`);
     const parser = parserModule.default || parserModule;
     return parser.fetch(email.address, email.subject, period, {
         cpf: email.cpf,
@@ -353,7 +389,7 @@ async function findApiBills(bill, period, preloadedApi = undefined) {
     const dueDate = getDateFromPeriod(period, bill.dueDay)
     const referencePeriod = String(period.month + 1).padStart(2, '0') + '/' + period.year
 
-    const urlCheck = validateExternalApiUrl(api.url)
+    const urlCheck = await validateExternalApiUrlAsync(api.url)
     if (!urlCheck.valid) {
         logger.warn({ billId: bill._id?.toString(), reason: urlCheck.error }, 'Blocked unsafe API URL')
         bills.push(new db.ActiveBill({ users: bill.users, name: bill.name, dueDate, referencePeriod, icon: bill.icon, paymentType: bill.paymentType, status: 'ERROR' }))
@@ -364,6 +400,7 @@ async function findApiBills(bill, period, preloadedApi = undefined) {
         const fetchOptions = {
             method: api.method,
             signal: AbortSignal.timeout(10000),
+            redirect: 'error',
         }
         if (api.body && ['POST', 'PUT'].includes(api.method)) {
             fetchOptions.body = api.body

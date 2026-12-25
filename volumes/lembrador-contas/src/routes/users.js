@@ -90,7 +90,7 @@ router.post('/update', requireAdmin, validateBody({
     id: { required: true, message: 'ID é obrigatório.' },
     name: { required: true, trim: true, message: 'Nome é obrigatório.' },
     email: { required: true, trim: true, pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/, patternMessage: 'Email inválido.' }
-}), asyncHandler(async function (req, res) {
+}), validateObjectId('id'), asyncHandler(async function (req, res) {
     const userId = req.body.id
     const name = req.body.name
     const email = req.body.email.toLowerCase()

@@ -108,6 +108,53 @@ describe('POST /emails/update', () => {
         expect(res.status).toBe(302);
         expect(res.headers.get('location')).toBe('/emails/list');
     });
+
+    test('returns 400 when dataParser is not a known parser', async () => {
+        const body = new URLSearchParams({
+            id: '507f1f77bcf86cd799439011',
+            address: 'updated@example.com',
+            subject: 'Updated Subject',
+            dataParser: 'NOT_A_PARSER',
+        });
+        const res = await fetch(`${baseUrl}/emails/update`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString(),
+        });
+        expect(res.status).toBe(400);
+    });
+
+    test('returns 400 when status is not a known status', async () => {
+        const body = new URLSearchParams({
+            id: '507f1f77bcf86cd799439011',
+            address: 'updated@example.com',
+            subject: 'Updated Subject',
+            status: 'NOT_A_STATUS',
+        });
+        const res = await fetch(`${baseUrl}/emails/update`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString(),
+        });
+        expect(res.status).toBe(400);
+    });
+
+    test('accepts valid dataParser and status on update', async () => {
+        const body = new URLSearchParams({
+            id: '507f1f77bcf86cd799439011',
+            address: 'updated@example.com',
+            subject: 'Updated Subject',
+            dataParser: 'CPFL_EMAIL',
+            status: 'ACTIVE',
+        });
+        const res = await fetch(`${baseUrl}/emails/update`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString(),
+            redirect: 'manual',
+        });
+        expect(res.status).toBe(302);
+    });
 });
 
 describe('POST /emails/remove/:id', () => {

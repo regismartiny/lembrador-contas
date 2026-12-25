@@ -12,7 +12,7 @@ import billProcessing from '../util/billProcessing.js';
 import emailUtils from '../util/emailUtils.js';
 import corsanAuth from '../util/corsanAuth.js';
 import { fetchLinkedMatriculas } from '../parser/corsanEmailParser.js';
-import { validateExternalApiUrl } from '../util/urlValidator.js';
+import { validateExternalApiUrlAsync } from '../util/urlValidator.js';
 import { buildBillReport } from '../util/reportService.js';
 import { getDatabaseStats } from '../util/backupService.js';
 import {
@@ -64,8 +64,7 @@ const apiLoginLimiter = rateLimit({
 function getCandidateDownloadDirs() {
     const cwdDownloads = path.resolve(process.cwd(), 'downloads');
     const appDownloads = path.resolve(__dirname, '../../downloads');
-    const repoDownloads = path.resolve(__dirname, '../../../../downloads');
-    return Array.from(new Set([cwdDownloads, appDownloads, repoDownloads]));
+    return Array.from(new Set([cwdDownloads, appDownloads]));
 }
 
 async function findPdfFilePathAsync(filename) {
@@ -355,6 +354,52 @@ router.post('/auth/logout', function (req, res) {
 // Authenticated Routes
 // ---------------------------------------------------------------------------
 router.use(requireApiAuth);
+
+router.get('/notifications/push/public_key', asyncHandler(async function (req, res) {
+    const vapidPublicKey = process.env.VAPID_PUBLIC_KEY;
+    if (!vapidPublicKey) {
+        return res.status(503).json({ error: 'Push notifications not configured (VAPID_PUBLIC_KEY missing)' });
+    }
+    return res.status(200).json({
+        publicKey: vapidPublicKey,
+        csrfToken: res.locals.csrfToken || generateToken(req, res),
+    });
+}));
+
+router.post('/notifications/push/register', asyncHandler(async function (req, res) {
+    const subscription = req.body?.subscription;
+    if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+        return res.status(400).json({ error: 'Invalid subscription object' });
+    }
+    const ctx = req.apiContext;
+    const userId = ctx.user?._id || null;
+    const label = typeof req.body?.deviceLabel === 'string' ? req.body.deviceLabel.trim().slice(0, 80) : '';
+    const existing = await db.PushNotificationSubscription.find({ endpoint: subscription.endpoint }).lean();
+    if (!existing?.length) {
+        const subDoc = new db.PushNotificationSubscription({
+            endpoint: subscription.endpoint,
+            keys: subscription.keys,
+            userId,
+            userEmail: ctx.user?.email || '',
+            deviceLabel: label || 'Navegador / Dispositivo',
+            enabled: true,
+        });
+        await subDoc.save();
+    } else if (typeof db.PushNotificationSubscription.findOneAndUpdate === 'function') {
+        const updates = { keys: subscription.keys, enabled: true, updated_at: new Date() };
+        if (userId) updates.userId = userId;
+        if (ctx.user?.email) updates.userEmail = ctx.user.email;
+        if (label) updates.deviceLabel = label;
+        await db.PushNotificationSubscription.findOneAndUpdate({ endpoint: subscription.endpoint }, { $set: updates });
+    }
+    return res.status(201).json({ ok: true });
+}));
+
+router.post('/notifications/push/send', requireApiAdmin, asyncHandler(async function (_req, res) {
+    const reminderDays = parseInt(process.env.REMINDER_DAYS || '3', 10);
+    await checkAndNotify(db, reminderDays, { force: true });
+    return res.status(201).json({ ok: true });
+}));
 
 router.get('/bootstrap', asyncHandler(async function (req, res) {
     const [activeBillsRaw, usersRaw, billsRaw, tablesRaw, emailsRaw, apisRaw, availablePdfFiles] = await Promise.all([
@@ -745,7 +790,16 @@ router.get('/active-bills/:id/pdf', asyncHandler(async function (req, res) {
     const safeName = path.basename(filePath);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
-    fs.createReadStream(filePath).pipe(res);
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', () => {
+        if (!res.headersSent) {
+            res.status(404).json({ error: 'Arquivo PDF não encontrado no servidor.' });
+        } else {
+            res.destroy();
+        }
+    });
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
 }));
 
 router.post('/active-bills/:id/pdf', requireApiAdmin, asyncHandler(async function (req, res) {
@@ -848,6 +902,9 @@ router.get('/sync/stream', requireApiAdmin, asyncHandler(async function (req, re
         }
     };
 
+    const heartbeat = setInterval(() => {
+        if (!res.writableEnded) res.write(': ping\n\n');
+    }, 15000);
     try {
         const allBills = await db.Bill.find({}).lean();
         const activeBillsToRun = (Array.isArray(allBills) ? allBills : []).filter(b => !b.status || b.status === 'ACTIVE');
@@ -875,6 +932,7 @@ router.get('/sync/stream', requireApiAdmin, asyncHandler(async function (req, re
         }).catch(() => {});
         sendEvent({ stage: 'error', message: err.message || 'Falha durante a sincronização.' });
     } finally {
+        clearInterval(heartbeat);
         if (!res.writableEnded) {
             res.end();
         }
@@ -1218,7 +1276,7 @@ router.post('/apis', requireApiAdmin, asyncHandler(async function (req, res) {
     if (!name || !url || !value) {
         return res.status(400).json({ error: 'Nome, URL e caminho JSON são obrigatórios.' });
     }
-    const urlCheck = validateExternalApiUrl(url);
+    const urlCheck = await validateExternalApiUrlAsync(url);
     if (!urlCheck.valid) {
         return res.status(400).json({ error: urlCheck.error });
     }
@@ -1244,7 +1302,7 @@ router.put('/apis/:id', requireApiAdmin, asyncHandler(async function (req, res) 
     if (!name || !url || !value) {
         return res.status(400).json({ error: 'Nome, URL e caminho JSON são obrigatórios.' });
     }
-    const urlCheck = validateExternalApiUrl(url);
+    const urlCheck = await validateExternalApiUrlAsync(url);
     if (!urlCheck.valid) {
         return res.status(400).json({ error: urlCheck.error });
     }
@@ -1274,7 +1332,7 @@ router.post('/apis/:id/test', requireApiAdmin, asyncHandler(async function (req,
     const api = await db.API.findById(id).lean();
     if (!api) return res.status(404).json({ error: 'Conector de API não encontrado.' });
 
-    const urlCheck = validateExternalApiUrl(api.url);
+    const urlCheck = await validateExternalApiUrlAsync(api.url);
     if (!urlCheck.valid) {
         return res.status(400).json({ success: false, error: urlCheck.error });
     }
@@ -1283,6 +1341,7 @@ router.post('/apis/:id/test', requireApiAdmin, asyncHandler(async function (req,
         const fetchOptions = {
             method: api.method || 'GET',
             signal: AbortSignal.timeout(10000),
+            redirect: 'error',
         };
         if (api.body && ['POST', 'PUT'].includes(api.method)) {
             fetchOptions.body = api.body;
@@ -1508,7 +1567,7 @@ router.put('/notifications/settings', asyncHandler(async function (req, res) {
 
 router.post('/notifications/devices/:id/toggle', asyncHandler(async function (req, res) {
     const { id } = req.params;
-    if (!id) return res.status(400).json({ error: 'ID inválido.' });
+    if (!isValidObjectId(id)) return res.status(400).json({ error: 'ID inválido.' });
 
     const sub = await db.PushNotificationSubscription.findById(id).lean();
     if (!sub) return res.status(404).json({ error: 'Dispositivo não encontrado.' });
@@ -1530,6 +1589,7 @@ router.post('/notifications/devices/:id/toggle', asyncHandler(async function (re
 
 router.patch('/notifications/devices/:id', asyncHandler(async function (req, res) {
     const { id } = req.params;
+    if (!isValidObjectId(id)) return res.status(400).json({ error: 'ID inválido.' });
     const label = String(req.body?.deviceLabel || '').trim().slice(0, 80);
     if (!label) return res.status(400).json({ error: 'Informe um nome para o dispositivo.' });
 
@@ -1552,6 +1612,7 @@ router.patch('/notifications/devices/:id', asyncHandler(async function (req, res
 
 router.delete('/notifications/devices/:id', asyncHandler(async function (req, res) {
     const { id } = req.params;
+    if (!isValidObjectId(id)) return res.status(400).json({ error: 'ID inválido.' });
     const sub = await db.PushNotificationSubscription.findById(id).lean();
     if (!sub) return res.status(404).json({ error: 'Dispositivo não encontrado.' });
 
@@ -1570,12 +1631,18 @@ router.post('/notifications/test', asyncHandler(async function (req, res) {
     const targetEndpoint = req.body?.endpoint ? String(req.body.endpoint) : '';
 
     const allSubs = await db.PushNotificationSubscription.find({}).lean();
-    let targetSubs = [];
+    let targetSubs;
 
     if (targetEndpoint) {
-        targetSubs = (allSubs || []).filter(s => s.endpoint === targetEndpoint);
-    }
-    if (targetSubs.length === 0) {
+        targetSubs = (allSubs || []).filter(s => {
+            if (s.endpoint !== targetEndpoint) return false;
+            if (!ctx.isAdmin && (!userId || !s.userId || String(s.userId) !== String(userId))) return false;
+            return s.enabled !== false;
+        });
+        if (targetSubs.length === 0) {
+            return res.status(403).json({ error: 'Sem permissão para enviar notificação para este aparelho.' });
+        }
+    } else {
         targetSubs = (allSubs || []).filter(s => {
             if (s.enabled === false) return false;
             if (!userId) return true;

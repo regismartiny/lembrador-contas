@@ -13,7 +13,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import type { ReportMode, ReportSummaryResponse, ResidentUser } from '../types';
-import { formatBRL } from '../lib/format';
+import { formatBRL, urlB64ToUint8Array } from '../lib/format';
 import { apiFetch } from '../lib/api';
 
 interface ReportsAndSettingsViewProps {
@@ -22,17 +22,6 @@ interface ReportsAndSettingsViewProps {
   vapidPublicKey: string | null | undefined;
   onRefreshBootstrap: () => Promise<void>;
   onOpenNotifications?: () => void;
-}
-
-function urlB64ToUint8Array(base64String: string): Uint8Array {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; ++i) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
 }
 
 export const ReportsAndSettingsView: React.FC<ReportsAndSettingsViewProps> = ({
@@ -48,6 +37,8 @@ export const ReportsAndSettingsView: React.FC<ReportsAndSettingsViewProps> = ({
   const [reportMode, setReportMode] = useState<ReportMode>('simplified');
   const [reportData, setReportData] = useState<ReportSummaryResponse | null>(null);
   const [loadingReport, setLoadingReport] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const reportRequestRef = React.useRef(0);
 
   // Backup state
   const [dbStats, setDbStats] = useState<{
@@ -62,7 +53,9 @@ export const ReportsAndSettingsView: React.FC<ReportsAndSettingsViewProps> = ({
   const [pushStatus, setPushStatus] = useState<string>('');
 
   const loadReport = useCallback(async () => {
+    const requestId = ++reportRequestRef.current;
     setLoadingReport(true);
+    setReportError(null);
     try {
       const qs = new URLSearchParams();
       if (userId) qs.set('userId', userId);
@@ -70,9 +63,15 @@ export const ReportsAndSettingsView: React.FC<ReportsAndSettingsViewProps> = ({
       if (endPeriod) qs.set('endPeriod', endPeriod);
       qs.set('mode', reportMode);
       const data = await apiFetch<ReportSummaryResponse>(`/api/reports?${qs.toString()}`);
+      if (requestId !== reportRequestRef.current) return;
       setReportData(data);
+    } catch (err: unknown) {
+      if (requestId !== reportRequestRef.current) return;
+      setReportError(err instanceof Error ? err.message : 'Falha ao carregar o relatório.');
     } finally {
+      if (requestId === reportRequestRef.current) {
       setLoadingReport(false);
+      }
     }
   }, [userId, startPeriod, endPeriod, reportMode]);
 
@@ -138,7 +137,7 @@ export const ReportsAndSettingsView: React.FC<ReportsAndSettingsViewProps> = ({
         userVisibleOnly: true,
         applicationServerKey: appKey as unknown as BufferSource,
       });
-      await apiFetch('/notifications/push/register', {
+      await apiFetch('/api/notifications/push/register', {
         method: 'POST',
         body: JSON.stringify({ subscription: sub }),
       });
@@ -150,7 +149,7 @@ export const ReportsAndSettingsView: React.FC<ReportsAndSettingsViewProps> = ({
 
   const handleSendTestPush = async () => {
     try {
-      await apiFetch('/notifications/push/send', { method: 'POST' });
+      await apiFetch('/api/notifications/push/send', { method: 'POST' });
       setPushStatus('Verificação de lembretes disparada com sucesso!');
     } catch (err: unknown) {
       setPushStatus(err instanceof Error ? err.message : 'Erro ao disparar push.');
@@ -206,6 +205,14 @@ export const ReportsAndSettingsView: React.FC<ReportsAndSettingsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {reportError && (
+        <div className="rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs px-4 py-3 flex items-center justify-between gap-3">
+          <span>{reportError}</span>
+          <button type="button" onClick={() => loadReport()} className="px-3 py-1.5 rounded-xl bg-rose-500 text-white font-bold cursor-pointer">
+            Tentar novamente
+          </button>
+        </div>
+      )}
       {/* Header & Export Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

@@ -8,6 +8,7 @@ import app from '../app.js';
 import { connectDB } from '../db.js';
 import logger from '../util/logger.js';
 import { startScheduler, stopScheduler } from '../util/notificationScheduler.js';
+import { cleanupDownloads } from '../util/downloadsCleanup.js';
 
 import http from 'http';
 
@@ -110,4 +111,8 @@ function onListening() {
   
   // Start the notification scheduler once server is listening
   startScheduler();
+
+  // Purge old unreferenced downloads (DB is connected at this point;
+  // files referenced by an ActiveBill are never deleted)
+  cleanupDownloads();
 }

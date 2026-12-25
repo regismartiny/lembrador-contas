@@ -515,8 +515,12 @@ export const CatalogAndSourcesView: React.FC<CatalogAndSourcesViewProps> = ({
 
   const handleDeleteEntity = async (endpoint: string, label: string) => {
     if (!window.confirm(`Deseja realmente excluir "${label}"?`)) return;
-    await apiFetch(endpoint, { method: 'DELETE' });
-    await onRefresh();
+    try {
+      await apiFetch(endpoint, { method: 'DELETE' });
+      await onRefresh();
+    } catch (err: unknown) {
+      setModalError(err instanceof Error ? err.message : 'Falha ao excluir.');
+    }
   };
 
   const sourceOptionsForType = (type: ValueSourceType) => {
