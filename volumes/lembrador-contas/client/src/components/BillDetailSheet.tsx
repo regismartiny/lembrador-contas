@@ -217,14 +217,14 @@ export const BillDetailSheet: React.FC<BillDetailSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end md:items-stretch md:justify-end bg-black/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end md:items-stretch md:justify-end pb-[env(safe-area-inset-bottom)] bg-black/60 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={isNew ? 'Novo lançamento' : 'Detalhes da fatura'}
-        className="animate-sheet-up w-full md:max-w-xl bg-[var(--wallet-surface)] border-t md:border-t-0 md:border-l border-[var(--wallet-border-strong)] rounded-t-3xl md:rounded-none max-h-[92vh] md:max-h-screen flex flex-col overflow-hidden shadow-2xl"
+      className="animate-sheet-up w-full md:max-w-xl bg-[var(--wallet-surface)] border-t md:border-t-0 md:border-l border-[var(--wallet-border-strong)] rounded-t-3xl md:rounded-none max-h-[92dvh] md:max-h-dvh flex flex-col overflow-hidden shadow-2xl"
         onClick={e => e.stopPropagation()}
       >
         {/* Top Grabber (Mobile) + Header */}
