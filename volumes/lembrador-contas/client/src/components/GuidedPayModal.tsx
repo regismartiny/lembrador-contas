@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Zap,
@@ -38,6 +38,14 @@ export const GuidedPayModal: React.FC<GuidedPayModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [showPdf, setShowPdf] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const usersById = new Map(users.map(u => [u._id, u]));
   const totalCount = bills.length;
@@ -86,6 +94,9 @@ export const GuidedPayModal: React.FC<GuidedPayModalProps> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Modo Pagamento Guiado"
         className="animate-sheet-up w-full max-w-md rounded-3xl bg-[var(--wallet-surface)] border border-[var(--wallet-border-strong)] p-6 shadow-2xl space-y-5"
         onClick={e => e.stopPropagation()}
       >

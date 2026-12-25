@@ -77,13 +77,31 @@ function tabFromPathname(pathname: string): MainTab {
     pathname.startsWith('/tables') ||
     pathname.startsWith('/emails') ||
     pathname.startsWith('/apis') ||
-    pathname.startsWith('/catalogo')
+    pathname.startsWith('/catalogo') ||
+    pathname.startsWith('/fontes')
   ) {
     return 'CATALOG';
   }
   if (pathname.startsWith('/notificacoes') || pathname.startsWith('/notifications')) return 'NOTIFICATIONS';
-  if (pathname.startsWith('/reports') || pathname.startsWith('/backup')) return 'REPORTS';
+  if (pathname.startsWith('/reports') || pathname.startsWith('/backup') || pathname.startsWith('/ajustes')) return 'REPORTS';
+  if (pathname.startsWith('/app/')) {
+    const segment = pathname.split('/')[2] || '';
+    if (segment === 'fontes') return 'CATALOG';
+    if (segment === 'ajustes') return 'REPORTS';
+    if (segment === 'notificacoes') return 'NOTIFICATIONS';
+    if (segment === 'casa') return 'HOUSEHOLD';
+  }
   return 'WALLET';
+}
+
+function tabPath(tab: MainTab): string {
+  switch (tab) {
+    case 'HOUSEHOLD': return '/app/casa';
+    case 'CATALOG': return '/app/fontes';
+    case 'REPORTS': return '/app/ajustes';
+    case 'NOTIFICATIONS': return '/app/notificacoes';
+    default: return '/carteira';
+  }
 }
 
 export const App: React.FC = () => {
@@ -98,6 +116,14 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<MainTab>(() =>
     tabFromPathname(window.location.pathname)
   );
+  const changeTab = (tab: MainTab) => {
+    setActiveTab(tab);
+    const target = tabPath(tab);
+    if (window.location.pathname !== target) {
+      window.history.pushState({}, '', target);
+    }
+  };
+
   const [selectedPeriod, setSelectedPeriod] = useState<string>(() => currentRefPeriod());
   const [scopeUserId, setScopeUserId] = useState<string>('ALL');
   const initializedScopeForUserRef = useRef<string | null>(null);
@@ -653,7 +679,7 @@ export const App: React.FC = () => {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => changeTab(item.id)}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
                     active
                       ? 'bg-violet-600 text-white shadow-xs'
@@ -748,7 +774,7 @@ export const App: React.FC = () => {
               onDeleteUser={handleDeleteUser}
               onSelectScopeAndGoWallet={uid => {
                 setScopeUserId(uid);
-                setActiveTab('WALLET');
+                changeTab('WALLET');
               }}
             />
           </Suspense>
@@ -777,7 +803,7 @@ export const App: React.FC = () => {
               isAdmin={isAdmin}
               vapidPublicKey={session?.vapidPublicKey}
               onRefreshBootstrap={refreshData}
-              onOpenNotifications={() => setActiveTab('NOTIFICATIONS')}
+              onOpenNotifications={() => changeTab('NOTIFICATIONS')}
             />
           </Suspense>
         )}
@@ -873,7 +899,7 @@ export const App: React.FC = () => {
 
       {/* Floating Feedback Toast */}
       {toast && (
-        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[var(--wallet-text)] text-[var(--wallet-bg)] text-xs font-extrabold shadow-2xl flex items-center gap-2 animate-sheet-up">
+        <div aria-live="polite" role="status" className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[var(--wallet-text)] text-[var(--wallet-bg)] text-xs font-extrabold shadow-2xl flex items-center gap-2 animate-sheet-up">
           <CheckCircle2 className="w-4 h-4 text-emerald-500" />
           {toast}
         </div>

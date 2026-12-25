@@ -63,7 +63,7 @@ router.post('/update', requireAdmin, validateBody({
     subject: { required: true, trim: true, message: 'Assunto é obrigatório.' },
     dataParser: { enum: Object.keys(DataParserEnum), enumMessage: 'Parser inválido.' },
     status: { enum: Object.keys(db.StatusEnum), enumMessage: 'Situação inválida.' }
-}), asyncHandler(async function (req, res) {
+}), validateObjectId('id'), asyncHandler(async function (req, res) {
     const emailId = req.body.id
     const address = req.body.address
     const subject = req.body.subject

@@ -820,7 +820,13 @@ export async function checkAndNotify(db, reminderDays = 3, options = {}) {
             db.ActiveBill.find({ status: 'UNPAID' }).lean(),
             db.User ? db.User.find({}).lean() : Promise.resolve([]),
             db.NotificationPreference.find({}).lean(),
-            db.BillReminder.find({ notifiedAt: { $ne: null } }).lean(),
+            // Only recent reminders are needed for dedupe; loading the whole
+            // history every cycle grows unbounded. Window is configurable.
+            db.BillReminder.find({
+                notifiedAt: {
+                    $gte: new Date(now.getTime() - (parseInt(process.env.NOTIFICATION_DEDUPE_WINDOW_DAYS || '14', 10) * 24 * 60 * 60 * 1000)),
+                },
+            }).lean(),
         ]);
 
         const userMap = new Map((allUsers || []).map(u => [String(u._id), u]));

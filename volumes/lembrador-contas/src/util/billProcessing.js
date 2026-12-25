@@ -45,7 +45,23 @@ async function processBills(bills, selectedPeriods, onProgress, options = {}) {
     try {
         const billsSourceTable = bills.filter(bill => db.ValueSourceTypeEnum[bill.valueSourceType]==db.ValueSourceTypeEnum.TABLE)
         const tableMap = await loadSourcesById(db.Table, billsSourceTable)
-        const periods = selectedPeriods ? JSON.parse(selectedPeriods) : await getDefaultPeriods(billsSourceTable, tableMap)
+        let periods
+        if (selectedPeriods) {
+            try {
+                periods = JSON.parse(selectedPeriods)
+            } catch {
+                const parseError = new Error('Parâmetro periods inválido.')
+                parseError.status = 400
+                throw parseError
+            }
+            if (!Array.isArray(periods)) {
+                const parseError = new Error('Parâmetro periods deve ser um array.')
+                parseError.status = 400
+                throw parseError
+            }
+        } else {
+            periods = await getDefaultPeriods(billsSourceTable, tableMap)
+        }
         logger.info({ periods, billCount: bills.length }, 'Processing bills')
 
         const billsSourceEmail = bills.filter(bill => db.ValueSourceTypeEnum[bill.valueSourceType]==db.ValueSourceTypeEnum.EMAIL)

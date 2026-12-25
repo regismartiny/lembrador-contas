@@ -73,7 +73,7 @@ router.post('/update', requireAdmin, validateBody({
     name: { required: true, trim: true, message: 'Nome é obrigatório.' },
     company: { required: true, trim: true, message: 'Empresa é obrigatória.' },
     dueDay: { required: true, isInt: true, min: 1, max: 31, message: 'Dia de vencimento (1-31) é obrigatório.' }
-}), asyncHandler(async function (req, res) {
+}), validateObjectId('id'), asyncHandler(async function (req, res) {
     const users = req.body.users
     const billId = req.body.id
     const name = req.body.name

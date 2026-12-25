@@ -65,7 +65,7 @@ router.post('/update', requireAdmin, validateBody({
     id: { required: true, message: 'ID é obrigatório.' },
     name: { required: true, trim: true, message: 'Nome é obrigatório.' },
     url: { required: true, trim: true, message: 'URL é obrigatória.' }
-}), asyncHandler(async function (req, res) {
+}), validateObjectId('id'), asyncHandler(async function (req, res) {
     const apiId = req.body.id;
     const name = req.body.name;
     const url = req.body.url;

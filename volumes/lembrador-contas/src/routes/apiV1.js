@@ -64,8 +64,7 @@ const apiLoginLimiter = rateLimit({
 function getCandidateDownloadDirs() {
     const cwdDownloads = path.resolve(process.cwd(), 'downloads');
     const appDownloads = path.resolve(__dirname, '../../downloads');
-    const repoDownloads = path.resolve(__dirname, '../../../../downloads');
-    return Array.from(new Set([cwdDownloads, appDownloads, repoDownloads]));
+    return Array.from(new Set([cwdDownloads, appDownloads]));
 }
 
 async function findPdfFilePathAsync(filename) {
@@ -1568,7 +1567,7 @@ router.put('/notifications/settings', asyncHandler(async function (req, res) {
 
 router.post('/notifications/devices/:id/toggle', asyncHandler(async function (req, res) {
     const { id } = req.params;
-    if (!id) return res.status(400).json({ error: 'ID inválido.' });
+    if (!isValidObjectId(id)) return res.status(400).json({ error: 'ID inválido.' });
 
     const sub = await db.PushNotificationSubscription.findById(id).lean();
     if (!sub) return res.status(404).json({ error: 'Dispositivo não encontrado.' });
@@ -1590,6 +1589,7 @@ router.post('/notifications/devices/:id/toggle', asyncHandler(async function (re
 
 router.patch('/notifications/devices/:id', asyncHandler(async function (req, res) {
     const { id } = req.params;
+    if (!isValidObjectId(id)) return res.status(400).json({ error: 'ID inválido.' });
     const label = String(req.body?.deviceLabel || '').trim().slice(0, 80);
     if (!label) return res.status(400).json({ error: 'Informe um nome para o dispositivo.' });
 
@@ -1612,6 +1612,7 @@ router.patch('/notifications/devices/:id', asyncHandler(async function (req, res
 
 router.delete('/notifications/devices/:id', asyncHandler(async function (req, res) {
     const { id } = req.params;
+    if (!isValidObjectId(id)) return res.status(400).json({ error: 'ID inválido.' });
     const sub = await db.PushNotificationSubscription.findById(id).lean();
     if (!sub) return res.status(404).json({ error: 'Dispositivo não encontrado.' });
 
