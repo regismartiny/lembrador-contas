@@ -16,15 +16,6 @@ if [ ! -f "$lock_hash_file" ] || [ "$(cat "$lock_hash_file")" != "$current_lock_
     deps_changed=1
 fi
 
-puppeteer_cache="${PUPPETEER_CACHE_DIR:-${HOME:-/home/bun}/.cache/puppeteer}"
-if [ "$deps_changed" -eq 1 ] || ! find "$puppeteer_cache/chrome" -maxdepth 4 -type f \( -name "chrome" -o -name "chrome-headless-shell" \) -perm -u+x 2>/dev/null | grep -q .; then
-    browser_path=$(bun -e 'import puppeteer from "puppeteer"; try { console.log(await puppeteer.executablePath()); } catch {}')
-    if [ -z "$browser_path" ] || [ ! -x "$browser_path" ]; then
-        rm -rf "$puppeteer_cache/chrome"
-        bunx puppeteer browsers install chrome
-    fi
-fi
-
 client_hash_file="dist/client/.build-hash"
 prebuilt_client_dir="/home/bun/.prebuilt-client"
 current_client_hash=$(find client vite.config.js package.json -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | awk '{print $1}')

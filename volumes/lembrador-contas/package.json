@@ -43,7 +43,6 @@
     "pdfjs-dist": "^4.10.38",
     "pino": "^10.4.0",
     "popper.js": "^1.16.1",
-    "puppeteer": "^25.17.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "serve-favicon": "~2.4.5",
@@ -61,6 +60,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.1.4",
+    "@types/bun": "^1.5.0",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^6.0.0",
@@ -68,6 +68,7 @@
     "globals": "^17.14.0",
     "tailwindcss": "^4.1.4",
     "typescript": "^5.8.3",
+    "typescript-eslint": "^8",
     "vite": "^8.4.1"
   }
 }
