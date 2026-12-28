@@ -13,3 +13,7 @@ jobs:
       # build:client + lint + typecheck + test (inclui os testes do client/)
       - working-directory: volumes/lembrador-contas
         run: SESSION_SECRET=test-secret bun run build
+      # Relatório de cobertura (não-gate: `bun test --coverage` não tem
+      # threshold agregável; serve como baseline visível no log do CI).
+      - working-directory: volumes/lembrador-contas
+        run: SESSION_SECRET=test-secret bun run test:coverage

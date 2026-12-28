@@ -178,10 +178,40 @@ components:
         title: { type: string, example: "Lembrador de Contas" }
         body:  { type: string, example: "Você tem contas pendentes." }
 
+    SessionInfo:
+      type: object
+      properties:
+        authRequired: { type: boolean }
+        authDisabled: { type: boolean }
+        authenticated: { type: boolean }
+        user:
+          type: object
+          nullable: true
+          properties:
+            _id: { type: string }
+            name: { type: string }
+            email: { type: string, format: email }
+            admin: { type: boolean }
+            status: { $ref: '#/components/schemas/StatusEnum' }
+        isAdmin: { type: boolean }
+        actorName: { type: string }
+        csrfToken: { type: string }
+        vapidPublicKey: { type: string, nullable: true }
+
     Error:
       type: object
       properties:
         message: { type: string }
+
+    ApiError:
+      type: object
+      properties:
+        error: { type: string }
+        authRequired: { type: boolean }
+        code: { type: string }
+        closedPeriods:
+          type: array
+          items: { type: string }
 
   responses:
     Redirect:
@@ -936,7 +966,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/PushSubscription' }
       responses:
-        "200":
+        "201":
           description: Subscription registered (or already existed)
 
   /api/notifications/push/send:
@@ -944,7 +974,7 @@ paths:
       tags: [api, notifications]
       summary: Trigger reminder check (admin only)
       responses:
-        "200":
+        "201":
           description: Reminder check dispatched
           content:
             application/json:
@@ -991,6 +1021,1058 @@ paths:
                 properties:
                   deleted: { type: boolean }
                   id: { type: string }
+
+  # ── API (Household Wallet SPA) — auth/session ──────────────────────────────
+
+  /api/auth/login:
+    post:
+      tags: [api, auth]
+      summary: 'JSON login with email and shared password (rate-limited: 10 attempts / 15 min)'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Session info after login (regenerated session + CSRF token)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionInfo' }
+        "401":
+          description: Invalid email or password
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+
+  /api/auth/logout:
+    post:
+      tags: [api, auth]
+      summary: Destroy session (clears authenticated flag and email)
+      responses:
+        "200":
+          description: Session cleared
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+
+  # ── API — Active Bills ────────────────────────────────────────────────────
+
+  /api/active-bills:
+    post:
+      tags: [api]
+      summary: Create an active bill (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                company: { type: string }
+                dueDate: { type: string, format: date-time }
+                value: { type: number, nullable: true, description: "Accepts pt-BR input (e.g. 1.234,50)" }
+                users:
+                  type: array
+                  items: { $ref: '#/components/schemas/ObjectId' }
+                status: { $ref: '#/components/schemas/ActiveBillStatusEnum' }
+                paymentType: { $ref: '#/components/schemas/PaymentTypeEnum' }
+                referencePeriod: { type: string, example: "05/2026" }
+                icon: { type: string }
+                pixCode: { type: string }
+                barcode: { type: string }
+                notes: { type: string }
+                attachmentFilename: { type: string }
+      responses:
+        "201":
+          description: Created active bill
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  activeBill: { $ref: '#/components/schemas/ActiveBill' }
+                  periodClosed: { type: boolean }
+                  period: { type: string, example: "05/2026" }
+        "400":
+          description: Missing name or invalid value
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+        "423":
+          description: Period is closed (requires confirmClosedPeriod)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+
+  /api/active-bills/{id}:
+    patch:
+      tags: [api]
+      summary: Update an active bill (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                company: { type: string }
+                dueDate: { type: string, format: date-time }
+                value: { type: number, nullable: true }
+                users:
+                  type: array
+                  items: { $ref: '#/components/schemas/ObjectId' }
+                paymentType: { $ref: '#/components/schemas/PaymentTypeEnum' }
+                referencePeriod: { type: string, example: "05/2026" }
+                status: { $ref: '#/components/schemas/ActiveBillStatusEnum' }
+                pixCode: { type: string }
+                barcode: { type: string }
+                notes: { type: string }
+                icon: { type: string }
+                attachmentFilename: { type: string }
+      responses:
+        "200":
+          description: Updated active bill
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  activeBill: { $ref: '#/components/schemas/ActiveBill' }
+                  periodClosed: { type: boolean }
+                  period: { type: string, example: "05/2026" }
+        "400":
+          description: Invalid ID or empty name / invalid value
+        "404":
+          description: Bill not found
+        "423":
+          description: Period is closed (requires confirmClosedPeriod)
+    delete:
+      tags: [api]
+      summary: Delete an active bill (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  id: { type: string }
+        "400":
+          description: Invalid ID
+        "423":
+          description: Period is closed (requires confirmClosedPeriod)
+
+  /api/active-bills/pay-batch:
+    post:
+      tags: [api]
+      summary: Mark multiple active bills as PAID in one batch (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  items: { $ref: '#/components/schemas/ObjectId' }
+      responses:
+        "200":
+          description: Updated bills
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  updatedCount: { type: integer }
+                  activeBills:
+                    type: array
+                    items: { $ref: '#/components/schemas/ActiveBill' }
+                  closedPeriods:
+                    type: array
+                    items: { type: string }
+        "400":
+          description: No valid IDs
+        "423":
+          description: Some periods are closed (requires confirmClosedPeriod)
+
+  /api/active-bills/{id}/pdf:
+    get:
+      tags: [api]
+      summary: Stream the attached PDF inline (authenticated)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      responses:
+        "200":
+          description: PDF file (inline)
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: Invalid ID
+        "404":
+          description: No attachment or file not found on server
+    post:
+      tags: [api]
+      summary: Upload a PDF attachment for an active bill (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [pdfFile]
+              properties:
+                pdfFile:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: PDF uploaded and bill updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  activeBill: { $ref: '#/components/schemas/ActiveBill' }
+                  filename: { type: string }
+        "400":
+          description: Invalid ID or invalid PDF
+        "404":
+          description: Bill not found
+        "423":
+          description: Period is closed (requires confirmClosedPeriod)
+
+  # ── API — Sync ────────────────────────────────────────────────────────────
+
+  /api/sync:
+    post:
+      tags: [api]
+      summary: Process bills (admin only)
+      description: Runs billProcessing.processBills for active bills. Returns 409 if a run is already in progress.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                periods:
+                  type: array
+                  items: { type: string, example: "05/2026" }
+                confirmClosedPeriod: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Sync result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  processedCount: { type: integer }
+                  skippedClosedCount: { type: integer }
+                  skippedClosedPeriods:
+                    type: array
+                    items: { type: string }
+        "409":
+          description: Sync already in progress
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+
+  # ── API — Catalog (configured bills) ──────────────────────────────────────
+
+  /api/bills:
+    post:
+      tags: [api, bills]
+      summary: Create a configured bill (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, company, dueDay, valueSourceType, valueSourceId]
+              properties:
+                name: { type: string }
+                company: { type: string }
+                dueDay: { type: integer, minimum: 1, maximum: 31 }
+                type: { $ref: '#/components/schemas/BillTypeEnum' }
+                valueSourceType: { $ref: '#/components/schemas/ValueSourceTypeEnum' }
+                valueSourceId: { type: string }
+                paymentType: { $ref: '#/components/schemas/PaymentTypeEnum' }
+                icon: { type: string }
+                pixKey: { type: string }
+                category: { type: string }
+                status: { $ref: '#/components/schemas/StatusEnum' }
+                users:
+                  type: array
+                  items: { $ref: '#/components/schemas/ObjectId' }
+      responses:
+        "201":
+          description: Created bill
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bill: { $ref: '#/components/schemas/Bill' }
+        "400":
+          description: Missing fields or invalid dueDay / value source
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+
+  /api/bills/{id}:
+    put:
+      tags: [api, bills]
+      summary: Update a configured bill (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, company, dueDay]
+              properties:
+                name: { type: string }
+                company: { type: string }
+                dueDay: { type: integer, minimum: 1, maximum: 31 }
+                type: { $ref: '#/components/schemas/BillTypeEnum' }
+                valueSourceType: { $ref: '#/components/schemas/ValueSourceTypeEnum' }
+                valueSourceId: { type: string }
+                paymentType: { $ref: '#/components/schemas/PaymentTypeEnum' }
+                icon: { type: string }
+                pixKey: { type: string }
+                category: { type: string }
+                status: { $ref: '#/components/schemas/StatusEnum' }
+                users:
+                  type: array
+                  items: { $ref: '#/components/schemas/ObjectId' }
+      responses:
+        "200":
+          description: Updated bill
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bill: { $ref: '#/components/schemas/Bill' }
+        "400":
+          description: Invalid ID or missing fields
+    delete:
+      tags: [api, bills]
+      summary: Delete a configured bill (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  id: { type: string }
+        "400":
+          description: Invalid ID
+
+  # ── API — Residents (users) ───────────────────────────────────────────────
+
+  /api/users:
+    post:
+      tags: [api, users]
+      summary: Create a resident user (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                admin: { type: boolean }
+      responses:
+        "201":
+          description: Created user
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+        "400":
+          description: Missing name or invalid email
+
+  /api/users/{id}:
+    put:
+      tags: [api, users]
+      summary: Update a resident user (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                admin: { type: boolean }
+                status: { $ref: '#/components/schemas/StatusEnum' }
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+        "400":
+          description: Invalid ID or missing fields
+    delete:
+      tags: [api, users]
+      summary: Delete a resident user (admin only, blocked when bills are assigned)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  id: { type: string }
+        "400":
+          description: Invalid ID
+        "409":
+          description: User has assigned bills (deactivate first)
+
+  # ── API — Data sources ────────────────────────────────────────────────────
+
+  /api/tables:
+    post:
+      tags: [api, tables]
+      summary: Create a manual value table (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                data:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      period:
+                        type: object
+                        properties:
+                          month: { type: integer, minimum: 1, maximum: 12 }
+                          year: { type: integer }
+                      value: { type: number }
+      responses:
+        "201":
+          description: Created table
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  table: { $ref: '#/components/schemas/Table' }
+        "400":
+          description: Missing name
+
+  /api/tables/{id}:
+    put:
+      tags: [api, tables]
+      summary: Update a manual value table (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                data:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      period:
+                        type: object
+                        properties:
+                          month: { type: integer, minimum: 1, maximum: 12 }
+                          year: { type: integer }
+                      value: { type: number }
+                status: { $ref: '#/components/schemas/StatusEnum' }
+      responses:
+        "200":
+          description: Updated table
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  table: { $ref: '#/components/schemas/Table' }
+        "400":
+          description: Invalid ID or missing name
+    delete:
+      tags: [api, tables]
+      summary: Delete a manual value table (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  id: { type: string }
+        "400":
+          description: Invalid ID
+
+  /api/emails:
+    post:
+      tags: [api, emails]
+      summary: Create an email data source (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address, subject, dataParser]
+              properties:
+                address: { type: string, format: email }
+                subject: { type: string }
+                dataParser: { type: string, enum: [CPFL_EMAIL, CORSAN_EMAIL] }
+                cpf: { type: string, description: "Digits only" }
+                matricula: { type: string, description: "Digits only" }
+      responses:
+        "201":
+          description: Created email source
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  email: { $ref: '#/components/schemas/Email' }
+        "400":
+          description: Missing fields or invalid parser
+
+  /api/emails/{id}:
+    put:
+      tags: [api, emails]
+      summary: Update an email data source (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address, subject, dataParser]
+              properties:
+                address: { type: string, format: email }
+                subject: { type: string }
+                dataParser: { type: string, enum: [CPFL_EMAIL, CORSAN_EMAIL] }
+                cpf: { type: string }
+                matricula: { type: string }
+                status: { $ref: '#/components/schemas/StatusEnum' }
+      responses:
+        "200":
+          description: Updated email source
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  email: { $ref: '#/components/schemas/Email' }
+        "400":
+          description: Invalid ID or missing fields
+    delete:
+      tags: [api, emails]
+      summary: Delete an email data source (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  id: { type: string }
+        "400":
+          description: Invalid ID
+
+  /api/emails/{id}/test:
+    post:
+      tags: [api, emails]
+      summary: Test an email connector (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      responses:
+        "200":
+          description: Test result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  parsed: { type: object }
+        "400":
+          description: Invalid ID
+        "404":
+          description: Connector not found
+        "502":
+          description: Connector test failed
+
+  /api/corsan/oauth/status:
+    get:
+      tags: [api]
+      summary: CORSAN OAuth status (admin only)
+      responses:
+        "200":
+          description: OAuth status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: object }
+                  consoleSnippet: { type: string }
+
+  /api/corsan/oauth/config:
+    put:
+      tags: [api]
+      summary: Save CORSAN OAuth config (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                clientId: { type: string }
+                apiScope: { type: string }
+                apimSubscriptionKey: { type: string }
+                tenantId: { type: string }
+      responses:
+        "200":
+          description: Saved config
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: object }
+
+  /api/corsan/oauth/start:
+    post:
+      tags: [api]
+      summary: Start CORSAN PKCE OAuth flow (admin only)
+      responses:
+        "200":
+          description: PKCE auth session (authorize URL)
+          content:
+            application/json:
+              schema: { type: object }
+
+  /api/corsan/oauth/connect:
+    post:
+      tags: [api]
+      summary: Connect CORSAN with a pasted refresh token or redirect URL (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tokenOrUrl]
+              properties:
+                tokenOrUrl: { type: string }
+                clientId: { type: string }
+                apiScope: { type: string }
+                apimSubscriptionKey: { type: string }
+                tenantId: { type: string }
+      responses:
+        "200":
+          description: Connected
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  connected: { type: boolean }
+                  status: { type: object }
+                  matriculas:
+                    type: array
+                    items: { type: object }
+        "400":
+          description: Missing tokenOrUrl or invalid token
+
+  /api/corsan/oauth:
+    delete:
+      tags: [api]
+      summary: Disconnect CORSAN OAuth (admin only)
+      responses:
+        "200":
+          description: Disconnected
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  connected: { type: boolean, example: false }
+                  status: { type: object }
+
+  /api/apis:
+    post:
+      tags: [api, apis]
+      summary: Create an API data source (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, url, value]
+              properties:
+                name: { type: string }
+                url: { type: string, format: uri, description: "Public URL only (SSRF guard)" }
+                method: { $ref: '#/components/schemas/HttpMethodEnum' }
+                body: { type: string, description: "JSON body for POST/PUT" }
+                value: { type: string, description: "Dot-notation JSON path" }
+      responses:
+        "201":
+          description: Created API source
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api: { $ref: '#/components/schemas/API' }
+        "400":
+          description: Missing fields, invalid method, or SSRF-blocked URL
+
+  /api/apis/{id}:
+    put:
+      tags: [api, apis]
+      summary: Update an API data source (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, url, value]
+              properties:
+                name: { type: string }
+                url: { type: string, format: uri }
+                method: { $ref: '#/components/schemas/HttpMethodEnum' }
+                body: { type: string }
+                value: { type: string }
+                status: { $ref: '#/components/schemas/StatusEnum' }
+      responses:
+        "200":
+          description: Updated API source
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api: { $ref: '#/components/schemas/API' }
+        "400":
+          description: Invalid ID, missing fields, or SSRF-blocked URL
+    delete:
+      tags: [api, apis]
+      summary: Delete an API data source (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  id: { type: string }
+        "400":
+          description: Invalid ID
+
+  /api/apis/{id}/test:
+    post:
+      tags: [api, apis]
+      summary: Test an API data source (admin only)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      responses:
+        "200":
+          description: Test result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  extractedValue: {}
+                  numericValue: { type: number }
+        "400":
+          description: Invalid ID or SSRF-blocked URL
+        "404":
+          description: Connector not found
+        "502":
+          description: External endpoint error
+
+  /api/reports:
+    get:
+      tags: [api, reports]
+      summary: JSON bill report (authenticated)
+      parameters:
+        - in: query
+          name: userId
+          schema: { type: string }
+          description: User ObjectId or ALL
+        - in: query
+          name: startPeriod
+          schema: { type: string, example: "2026-01" }
+        - in: query
+          name: endPeriod
+          schema: { type: string, example: "2026-12" }
+        - in: query
+          name: mode
+          schema: { type: string, enum: [detailed, simplified], default: detailed }
+      responses:
+        "200":
+          description: Report payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  report: { type: object }
+                  generatedAt: { type: string, format: date-time }
+                  exportCsvUrl: { type: string }
+
+  /api/backup/stats:
+    get:
+      tags: [api, backup]
+      summary: Database collection counts (admin only)
+      responses:
+        "200":
+          description: Stats
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stats: { type: object }
+
+  /api/notifications/settings:
+    get:
+      tags: [api, notifications]
+      summary: Notification preferences, devices and history (authenticated)
+      parameters:
+        - in: query
+          name: endpoint
+          schema: { type: string }
+          description: Current device endpoint (marks isCurrentDevice)
+      responses:
+        "200":
+          description: Settings payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  preferences: { type: object }
+                  globalPreferences: { type: object, nullable: true }
+                  devices:
+                    type: array
+                    items: { type: object }
+                  history:
+                    type: array
+                    items: { type: object }
+                  preview: { type: object }
+                  vapidConfigured: { type: boolean }
+                  vapidPublicKey: { type: string, nullable: true }
+                  scopeKey: { type: string }
+                  canEditGlobal: { type: boolean }
+    put:
+      tags: [api, notifications]
+      summary: Save notification preferences (authenticated)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                scope: { type: string, enum: [GLOBAL, USER] }
+                preferences: { type: object }
+      responses:
+        "200":
+          description: Saved preferences
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  saved: { type: boolean }
+                  scope: { type: string }
+                  scopeKey: { type: string }
+                  preferences: { type: object }
+                  preview: { type: object }
+        "403":
+          description: Non-admin cannot edit global preferences
+
+  /api/notifications/devices/{id}/toggle:
+    post:
+      tags: [api, notifications]
+      summary: Enable/disable a device (owner or admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/ObjectId' } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: Updated device
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device: { type: object }
+        "400":
+          description: Invalid ID
+        "403":
+          description: Not the device owner
+        "404":
+          description: Device not found
+
+  /api/notifications/test:
+    post:
+      tags: [api, notifications]
+      summary: Send a test push notification (authenticated)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                endpoint: { type: string, description: "Target device endpoint (optional)" }
+                title: { type: string }
+                body: { type: string }
+      responses:
+        "200":
+          description: Delivered count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deliveredCount: { type: integer }
+        "400":
+          description: No permission for target device
+        "403":
+          description: Not the device owner
+
+  /api/notifications/trigger-check:
+    post:
+      tags: [api, notifications]
+      summary: Trigger reminder check (admin only)
+      responses:
+        "200":
+          description: Check result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  sentCount: { type: integer }
+                  evaluatedUsers: { type: integer }
+                  skipped: {}
+
+  /api/notifications/history:
+    delete:
+      tags: [api, notifications]
+      summary: Clear notification history (admin clears all, others clear own)
+      parameters:
+        - in: query
+          name: all
+          schema: { type: string, enum: ["true"] }
+          description: Admin only — clear all history
+      responses:
+        "200":
+          description: History cleared
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cleared: { type: boolean }
 
   # ── Backup ────────────────────────────────────────────────────────────────
 
