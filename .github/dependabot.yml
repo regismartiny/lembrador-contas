@@ -1,0 +1,28 @@
+# Dependabot — atualizações automáticas de dependências.
+# A raiz do repo é só orquestração; o app real é volumes/lembrador-contas.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /volumes/lembrador-contas
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: America/Sao_Paulo
+    open-prs-limit: 5
+    labels:
+      - dependencies
+    commit-message:
+      prefix: fix(deps)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: America/Sao_Paulo
+    open-prs-limit: 5
+    labels:
+      - dependencies
+    commit-message:
+      prefix: fix(ci)
