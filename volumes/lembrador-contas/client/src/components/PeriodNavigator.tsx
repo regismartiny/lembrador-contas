@@ -116,6 +116,7 @@ export const PeriodNavigator: React.FC<PeriodNavigatorProps> = ({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey) return;
     const scroller = scrollerRef.current;
     if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
     if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
